@@ -92,7 +92,7 @@ Same row and same side of the gap means same node. Row 0 added so the coordinate
 | ESP4 / E3V3 / EGND | ESP32 GPIO4, 3V3 and GND pins (EGND positions inferred from your wires) |
 | VCC / GND / OUT    | VS1838B pins (28A / 29A / 30A)                                          |
 | R10K               | 10K pull-up resistor, 28C to 30C                                        |
-| R10                | 10 ohm resistor, 33C to 34C                                             |
+| R10                | 10 ohm resistor, 34C to 35C (in series with the LED anode)              |
 | LED- / LED+        | IR LED short leg (cathode) 33A, long leg (anode) 34A                    |
 
 ## Dupont wires
@@ -101,9 +101,11 @@ Same row and same side of the gap means same node. Row 0 added so the coordinate
 | ----- | ---- | --- | ------------------------ |
 | RED   | 28B  | 21A | 3V3 to receiver VCC      |
 | BLK   | 29B  | 21J | Ground to receiver GND   |
-| ORG   | 17A  | 30B | GPIO4 to receiver OUT    |
+| ORG   | 18A  | 30B | GPIO4 to receiver OUT    |
 | BRN   | 33D  | 0J  | LED cathode to ground    |
-| YEL   | 34D  | 16A | LED anode to GPIO at 16B |
+| YEL   | 35D  | 16A | GPIO6 (16B) to LED anode via R10 |
+
+Firmware pins (`include/config/Pins.h`): `IR_RECEIVER` = GPIO4, `IR_TRANSMITTER` = GPIO6.
 
 ### IR Receiver
 
