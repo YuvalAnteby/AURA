@@ -3,11 +3,11 @@ name: Firmware (esp32-ir-node)
 # Compile-only check. There is no hardware in CI, so flashing and IR behaviour
 # stay manual QA; this catches a firmware that no longer builds.
 on:
+  # No paths filter on PRs: "Compile firmware" is a required check, and a
+  # workflow that never starts leaves it pending forever. The changes job
+  # skips the build instead, and a skipped job counts as passed.
   pull_request:
-    branches: [main]
-    paths:
-      - "firmware/esp32-ir-node/**"
-      - ".github/workflows/firmware-esp32-ir-node.yml"
+    branches: [main, dev]
   push:
     branches: [main]
     paths:
@@ -23,8 +23,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect firmware changes
+    runs-on: ubuntu-latest
+    outputs:
+      firmware: ${{ steps.diff.outputs.firmware }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      # On a PR, HEAD is the merge commit and HEAD^1 the base tip, so this diff is
+      # exactly the PR's changes. Pushes are already limited by the paths filter.
+      - id: diff
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ] ||
+             git diff --name-only HEAD^1 HEAD | grep -qE '^(firmware/esp32-ir-node/|\.github/workflows/firmware-esp32-ir-node\.yml$)'; then
+            echo "firmware=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "firmware=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Compile firmware
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
