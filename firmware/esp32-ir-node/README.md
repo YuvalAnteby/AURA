@@ -18,7 +18,7 @@ Same row and same side of the gap means same node. Row 0 added so the coordinate
 ```
      |  -   |  +   |  J   |  I   |  H   |  G   |  F   ||  E   |  D   |  C   |  B   |  A   |  -   |  +   |
 -------------------------------------------------------------------------------------------------------------
-0    |      |      | BRN  | GND  |  ESP |  ESP |  ESP ||  ESP |  ESP |  ESP | GND  |      |      |      |   0
+0    |      |      |      | GND  |  ESP |  ESP |  ESP ||  ESP |  ESP |  ESP | GND  |      |      |      |   0
 1    |      |      |      | GND  |  ESP |  ESP |  ESP ||  ESP |  ESP |  ESP | 5V   |      |      |      |   1
 2    |      |      |      | IO19 |  ESP |  ESP |  ESP ||  ESP |  ESP |  ESP | IO14 |      |      |      |   2
 3    |      |      |      | IO20 |  ESP |  ESP |  ESP ||  ESP |  ESP |  ESP | IO13 |      |      |      |   3
@@ -47,7 +47,7 @@ Same row and same side of the gap means same node. Row 0 added so the coordinate
 26   |      |      |      |      |      |      |      ||      |      |      |      |      |      |      |   26
 27   |      |      |      |      |      |      |      ||      |      |      |      |      |      |      |   27
 28   |      |      |      |      |      |      |      ||      |      | R10K | RED  | VCC  |      |      |   28
-29   |      |      |      |      |      |      |      ||      |      |      | BLK  | GND  |      |      |   29
+29   |      |      |      |      |      |      |      ||      | BRN  |      | BLK  | GND  |      |      |   29
 30   |      |      |      |      |      |      |      ||      |      | R10K | ORG  | OUT  |      |      |   30
 31   |      |      |      |      |      |      |      ||      |      |      |      |      |      |      |   31
 32   |      |      |      |      |      |      |      ||      |      |      |      |      |      |      |   32
@@ -102,10 +102,12 @@ Same row and same side of the gap means same node. Row 0 added so the coordinate
 | RED   | 28B  | 21A | 3V3 to receiver VCC              |
 | BLK   | 29B  | 21J | Ground to receiver GND           |
 | ORG   | 18A  | 30B | GPIO4 to receiver OUT            |
-| BRN   | 33D  | 0J  | LED cathode to ground            |
-| YEL   | 35D  | 16A | GPIO6 (16B) to LED anode via R10 |
+| BRN   | 33D  | 29E | LED cathode to ground (receiver GND row) |
+| YEL   | 35D  | 16A | GPIO6 (16B) to LED anode via R10 (white jumper on the board) |
 
 Firmware pins (`include/config/Pins.h`): `IR_RECEIVER` = GPIO4, `IR_TRANSMITTER` = GPIO6.
+
+Press the ESP32 firmly into the breadboard: a header pin that is not fully seated looks fine but is an open circuit (this broke GPIO6 once).
 
 ### IR Receiver
 
