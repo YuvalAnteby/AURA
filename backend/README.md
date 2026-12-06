@@ -1,6 +1,6 @@
 # AURA backend
 
-NestJS on Node 26, TypeScript 7. Architecture and the ESP contract: issue #3.
+NestJS on Node 26, TypeScript 7. Architecture and the ESP contract: issue #3. REST API: [docs/api.md](../docs/api.md).
 
 There is no Nest CLI: TypeScript 7.0 has no compiler API, which `nest build` needs. Plain `tsc` does the job.
 
