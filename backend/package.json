@@ -11,8 +11,8 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "vitest run",
-    "migration:generate": "npm run build && typeorm migration:generate -d dist/db/data-source.js",
-    "migration:check": "npm run build && rm -f .migration-check.db && DB_PATH=.migration-check.db typeorm migration:run -d dist/db/data-source.js && DB_PATH=.migration-check.db typeorm migration:generate --check -d dist/db/data-source.js src/db/migrations/Check; s=$?; rm -f .migration-check.db*; exit $s"
+    "migration:generate": "npm run build && node --env-file-if-exists=.env node_modules/typeorm/cli.js migration:generate -d dist/db/data-source.js",
+    "migration:check": "npm run build && rm -f .migration-check.db && DB_PATH=.migration-check.db node --env-file-if-exists=.env node_modules/typeorm/cli.js migration:run -d dist/db/data-source.js && DB_PATH=.migration-check.db node --env-file-if-exists=.env node_modules/typeorm/cli.js migration:generate --check -d dist/db/data-source.js src/db/migrations/Check; s=$?; rm -f .migration-check.db*; exit $s"
   },
   "dependencies": {
     "@nestjs/common": "^12.6.3",
