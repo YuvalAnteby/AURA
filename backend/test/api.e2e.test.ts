@@ -70,6 +70,19 @@ describe('rooms', () => {
     expect((await api('PATCH', '/rooms/2', { name: 'Kitchen' })).status).toBe(409);
   });
 
+  it.each([
+    [{ name: null }],
+    [{ name: '' }],
+    [{ name: '   ' }],
+    [{ name: 42 }],
+    [{ name: 'x'.repeat(51) }],
+    [{ description: 'x'.repeat(501) }],
+  ])('rejects an invalid room update %j with 400 and keeps the room', async (body) => {
+    await api('POST', '/rooms', { name: 'Kitchen' });
+    expect((await api('PATCH', '/rooms/1', body)).status).toBe(400);
+    expect((await api('GET', '/rooms')).body).toMatchObject([{ id: 1, name: 'Kitchen' }]);
+  });
+
   it('returns 404 for an unknown room and 400 for a non-numeric id', async () => {
     expect((await api('PATCH', '/rooms/99', { name: 'X' })).status).toBe(404);
     expect((await api('DELETE', '/rooms/99')).status).toBe(404);
