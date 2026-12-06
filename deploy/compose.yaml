@@ -1,0 +1,39 @@
+name: aura
+
+# SD card wear: cap each container's logs at 3 x 10 MB.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "1883:1883" # LAN only: the router must not forward it
+    volumes:
+      - ./mosquitto:/mosquitto/config
+    logging: *logging
+
+  backend:
+    build: ../backend
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: 3000
+    ports:
+      # Localhost only: users reach it through `tailscale serve`, never the LAN (no auth in the app).
+      # The ESP doesn't use it; it only talks to Mosquitto.
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - aura-data:/data
+    logging: *logging
+
+volumes:
+  aura-data:

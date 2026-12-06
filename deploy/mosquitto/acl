@@ -1,0 +1,13 @@
+# The backend sees every node.
+user backend
+topic readwrite aura/#
+
+# Read-only, for watching traffic by hand. Debug with this user, not `backend`: one username
+# means one connection (use_username_as_clientid), so a second `backend` login kicks the app off.
+user monitor
+topic read aura/#
+
+# Pattern lines apply to every client. Each ESP logs in with its node ID as its username
+# (one password per node), so a node only reaches its own aura/<node>/... topics.
+# %u, not %c: the client ID is chosen by the client and proves nothing.
+pattern readwrite aura/%u/#
