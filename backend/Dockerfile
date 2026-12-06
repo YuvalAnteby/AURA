@@ -2,7 +2,9 @@
 FROM node:26-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+# better-sqlite3 ships prebuilt binaries but also a binding.gyp, which makes npm try to
+# compile it (and fail: no Python or compiler in the slim image). No dependency needs its scripts.
+RUN npm ci --ignore-scripts
 COPY tsconfig.json tsconfig.build.json ./
 COPY src src
 RUN npm run build && npm prune --omit=dev
