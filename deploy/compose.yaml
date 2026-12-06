@@ -27,6 +27,7 @@ services:
         required: false
     environment:
       PORT: 3000
+      DB_PATH: /data/aura.db
     ports:
       # Localhost only: users reach it through `tailscale serve`, never the LAN (no auth in the app).
       # The ESP doesn't use it; it only talks to Mosquitto.

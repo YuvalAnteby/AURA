@@ -10,12 +10,20 @@ npm ci
 npm run dev        # tsc --watch + node --watch
 ```
 
-| Script                    | What it does                                             |
-| ------------------------- | -------------------------------------------------------- |
-| `build` / `start`         | compile to `dist/`, run it                               |
-| `lint`                    | oxlint with type-aware rules (warnings fail)             |
-| `format` / `format:check` | oxfmt                                                    |
-| `typecheck`               | `tsc` over `src` and `test`                              |
-| `test`                    | Vitest (SWC transform, so decorator metadata is emitted) |
+| Script                                           | What it does                                                  |
+| ------------------------------------------------ | ------------------------------------------------------------- |
+| `build` / `start`                                | compile to `dist/`, run it                                    |
+| `lint`                                           | oxlint with type-aware rules (warnings fail)                  |
+| `format` / `format:check`                        | oxfmt                                                         |
+| `typecheck`                                      | `tsc` over `src` and `test`                                   |
+| `test`                                           | Vitest (SWC transform, so decorator metadata is emitted)      |
+| `migration:generate -- src/db/migrations/<Name>` | diff the entities against `DB_PATH` and write a migration     |
+| `migration:check`                                | fail if the entities and the migrations disagree (runs in CI) |
+
+## Database
+
+SQLite through TypeORM and `better-sqlite3`, in WAL mode. `synchronize` is off: schema changes go through migrations, which run at startup.
+
+To change the schema: edit the entity, run `npm run dev` once so your local DB is up to date, then `npm run migration:generate -- src/db/migrations/<Name>`, and add the new class to `src/db/migrations/index.ts`.
 
 Keep injected classes as value imports (`import { Foo }`, never `import type { Foo }`): Nest reads constructor types at runtime.
