@@ -31,6 +31,12 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ MQTT_USERNAME: 'backend' })).toThrow(/MQTT_PASSWORD/);
   });
 
+  it('enables Swagger everywhere but production', () => {
+    expect(loadConfig({}).swagger).toBe(true);
+    expect(loadConfig({ NODE_ENV: 'development' }).swagger).toBe(true);
+    expect(loadConfig({ NODE_ENV: 'production' }).swagger).toBe(false);
+  });
+
   it.each(['abc', '0', '70000', '3.5'])('rejects PORT=%s', (port) => {
     expect(() => loadConfig({ PORT: port })).toThrow(/PORT must be an integer/);
   });

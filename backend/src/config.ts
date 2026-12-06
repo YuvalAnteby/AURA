@@ -5,6 +5,8 @@ export class AppConfig {
   readonly mqttUrl!: string;
   readonly mqttUsername?: string;
   readonly mqttPassword?: string;
+  /** Swagger UI and the OpenAPI document: off in production (the Docker image sets NODE_ENV). */
+  readonly swagger!: boolean;
 
   constructor(values: AppConfig) {
     Object.assign(this, values);
@@ -33,5 +35,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     errors.push('MQTT_PASSWORD is required when MQTT_USERNAME is set');
 
   if (errors.length > 0) throw new Error(`Invalid configuration:\n- ${errors.join('\n- ')}`);
-  return new AppConfig({ port, dbPath, mqttUrl, mqttUsername, mqttPassword });
+  const swagger = env.NODE_ENV !== 'production';
+  return new AppConfig({ port, dbPath, mqttUrl, mqttUsername, mqttPassword, swagger });
 }
