@@ -54,9 +54,11 @@ jobs:
           node-version: 26
           cache: npm
           cache-dependency-path: backend/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts # see backend/Dockerfile
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - name: Migrations match the entities
+        run: npm run migration:check
       - run: npm run build
