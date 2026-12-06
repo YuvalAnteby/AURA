@@ -8,7 +8,9 @@ let app: INestApplication;
 let baseUrl: string;
 
 beforeAll(async () => {
-  app = await NestFactory.create(AppModule.register(new AppConfig(0)), { logger: false });
+  app = await NestFactory.create(AppModule.register(new AppConfig(0, ':memory:')), {
+    logger: false,
+  });
   await app.listen(0);
   baseUrl = await app.getUrl();
 });
