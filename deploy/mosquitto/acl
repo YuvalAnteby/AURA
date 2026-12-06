@@ -2,6 +2,12 @@
 user backend
 topic readwrite aura/#
 
-# Pattern lines apply to every client. %c is the MQTT client ID, which the ESP sets to its
-# node ID (issue #3), so the esp user only reaches its own aura/<node>/... topics.
-pattern readwrite aura/%c/#
+# Read-only, for watching traffic by hand. Debug with this user, not `backend`: one username
+# means one connection (use_username_as_clientid), so a second `backend` login kicks the app off.
+user monitor
+topic read aura/#
+
+# Pattern lines apply to every client. Each ESP logs in with its node ID as its username
+# (one password per node), so a node only reaches its own aura/<node>/... topics.
+# %u, not %c: the client ID is chosen by the client and proves nothing.
+pattern readwrite aura/%u/#
