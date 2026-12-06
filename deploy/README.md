@@ -1,6 +1,6 @@
 # Running AURA on the Pi
 
-Docker Compose runs two services: `mosquitto` (the MQTT broker, port 1883 on the LAN) and `backend` (port 3000, reached through Tailscale). The SQLite file lives in the `aura-data` volume.
+Docker Compose runs two services: `mosquitto` (the MQTT broker, port 1883 on the LAN) and `backend` (port 3000 on localhost only, published to your tailnet with `tailscale serve`; the ESP never talks to it). The SQLite file lives in the `aura-data` volume.
 
 ## First-time setup
 
@@ -17,6 +17,7 @@ docker run --rm -v "$PWD/mosquitto:/mosquitto/config" eclipse-mosquitto:2 \
   mosquitto_passwd -b /mosquitto/config/passwd esp '<esp password>'
 
 docker compose up -d --build
+sudo tailscale serve --bg 3000   # HTTPS on the tailnet -> localhost:3000
 ```
 
 The `esp` password goes into the firmware's `secrets.h`.
