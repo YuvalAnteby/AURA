@@ -21,7 +21,7 @@ docker compose up -d --build
 sudo tailscale serve --bg 3000   # HTTPS on the tailnet -> localhost:3000
 ```
 
-Each ESP's password goes into that board's `secrets.h`; its username is its node ID, which the firmware derives from the MAC. To add a node later, run the `passwd -b ...` line for it, then `docker compose restart mosquitto`.
+Put the `backend` password in `.env` as `MQTT_PASSWORD`. Each ESP's password goes into that board's `secrets.h`; its username is its node ID, which the firmware derives from the MAC. To add a node later, run the `passwd -b ...` line for it, then `docker compose restart mosquitto`.
 
 ## Day to day
 
