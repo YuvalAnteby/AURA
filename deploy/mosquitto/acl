@@ -1,0 +1,7 @@
+# The backend sees every node.
+user backend
+topic readwrite aura/#
+
+# Pattern lines apply to every client. %c is the MQTT client ID, which the ESP sets to its
+# node ID (issue #3), so the esp user only reaches its own aura/<node>/... topics.
+pattern readwrite aura/%c/#
