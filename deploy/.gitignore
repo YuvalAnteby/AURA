@@ -1,0 +1,4 @@
+.env
+mosquitto/passwd
+mosquitto/acl
+mosquitto/.provision/

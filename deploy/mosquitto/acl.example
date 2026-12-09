@@ -1,0 +1,8 @@
+# The backend sees every node.
+user backend
+topic readwrite aura/#
+
+# Read-only, for watching traffic by hand. Debug with this user, not `backend`: one username
+# means one connection (use_username_as_clientid), so a second `backend` login kicks the app off.
+user monitor
+topic read aura/#
