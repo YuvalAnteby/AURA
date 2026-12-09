@@ -1,46 +1,56 @@
 name: CI
-
-# Every check lives here, so problems show up on the PR, before anything is merged.
-# Each job only runs when its own files change; a skipped job counts as passed, so required
-# checks (e.g. "Compile firmware" on dev) never hang waiting for a workflow that didn't start.
-# On main, a green run hands the verified backend image to cd.yml.
 on:
+  # Stacked PRs can target any feature branch.
   pull_request:
-    branches: [main, dev]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   push:
     branches: [main]
 
 permissions:
   contents: read
 
+# Queue bursts of main pushes so a later docs push cannot displace a release.
 concurrency:
   group: ci-${{ github.ref }}
-  # Cancel superseded PR runs, never main: CD publishes from each main run.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  queue: max
 
 jobs:
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      backend: ${{ steps.filter.outputs.backend }}
-      firmware: ${{ steps.filter.outputs.firmware }}
+      backend: ${{ steps.paths.outputs.backend }}
+      firmware: ${{ steps.paths.outputs.firmware }}
+      publish: ${{ steps.paths.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: filter
+        if: github.event_name == 'push'
         with:
-          # A change to this workflow runs everything, so a broken pipeline can't slip through.
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          # On main compare with the previous tip. PRs use their actual target branch.
+          base: ${{ github.base_ref || github.ref_name }}
           filters: |
             backend:
               - 'backend/**'
+              - 'deploy/**'
+              - '.github/workflows/backend-*.yml'
               - '.github/workflows/ci.yml'
+              - 'release-please-config.json'
+              - '.release-please-manifest.json'
             firmware:
-              - 'firmware/esp32-ir-node/**'
+              - 'firmware/**'
+              - '.github/workflows/firmware-ci.yml'
               - '.github/workflows/ci.yml'
+            publish:
+              - 'backend/**'
 
   secrets:
     name: Scan for secrets
@@ -50,100 +60,62 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0 # every commit: a secret removed later is still leaked
       - name: gitleaks
         run: >-
-          docker run --rm -v "$PWD:/repo"
+          docker run --rm -v "$PWD:/repo:ro"
           ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
           git /repo --redact --verbose --no-banner
 
   backend:
-    name: Check backend
     needs: changes
     if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: backend
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
-      - run: npm ci --ignore-scripts # see backend/Dockerfile
-      - run: npm run format:check
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
-      - name: Migrations match the entities
-        run: npm run migration:check
-      - run: npm run build
-
-  backend-image:
-    name: Build and scan backend image
-    needs: changes
-    if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-24.04-arm # native arm64, same as the Pi: no emulation
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build
-        run: docker build --pull --tag aura-backend:ci backend # --pull: newest base and its fixes
-
-      - name: Scan for CVEs and secrets
-        # Fails on HIGH/CRITICAL vulnerabilities that have a fix (Debian packages and
-        # node_modules), and on any secret inside the image.
-        run: >-
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
-          aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
-          image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed
-          --exit-code 1 --no-progress aura-backend:ci
-
-      # cd.yml publishes this exact image (no rebuild), so what ships is what was scanned.
-      - name: Save the image for CD
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: docker save aura-backend:ci | gzip > backend-image.tar.gz
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          name: backend-image
-          path: backend-image.tar.gz
-          retention-days: 1
-          compression-level: 0 # already gzipped
+    uses: ./.github/workflows/backend-ci.yml
+    with:
+      publish: ${{ github.event_name == 'push' && needs.changes.outputs.publish == 'true' }}
 
   firmware:
-    # Compile-only: there is no hardware in CI, so flashing and IR behaviour stay manual QA.
-    name: Compile firmware
     needs: changes
     if: needs.changes.outputs.firmware == 'true'
+    uses: ./.github/workflows/firmware-ci.yml
+
+  gate:
+    name: CI passed
+    needs: [changes, secrets, backend, firmware]
+    if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: firmware/esp32-ir-node
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - name: Check backend PR title for squash merges
+        if: github.event_name == 'pull_request' && needs.changes.outputs.publish == 'true'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|perf|refactor|test|docs|build|ci|chore|style|revert)(\([^)]+\))?!?: .+'
+          if ! [[ "$TITLE" =~ $pattern ]]; then
+            echo "::error::Use a Conventional Commit title, e.g. feat(backend): add room search"
+            exit 1
+          fi
+      - name: Require successful checks for every selected service
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            .changes.result == "success" and .secrets.result == "success" and
+            all(["backend", "firmware"][] as $job | [ .changes.outputs[$job], .[$job].result ];
+              . == ["true", "success"] or . == ["false", "skipped"])
+          ' <<< "$RESULTS"
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      # The ESP32 toolchain and framework are ~1 GB; reuse them between runs.
-      # The key follows platformio.ini, where the platform and libraries are pinned.
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.platformio
-            ~/.cache/pip
-          key: pio-${{ runner.os }}-${{ hashFiles('firmware/esp32-ir-node/platformio.ini') }}
-          restore-keys: pio-${{ runner.os }}-
-
-      - name: Install PlatformIO
-        run: pip install --upgrade platformio
-
-      - name: Build
-        run: pio run
+  publish:
+    needs: [changes, gate]
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' && needs.gate.result == 'success' &&
+      needs.changes.outputs.publish == 'true'
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: write
+      issues: write
+    uses: ./.github/workflows/backend-cd.yml

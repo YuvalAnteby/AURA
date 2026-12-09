@@ -7,43 +7,26 @@ Docker Compose runs two services: `mosquitto` (the MQTT broker, port 1883 on the
 | Pi (production) | pulled from `ghcr.io/yuvalanteby/aura-backend`, published by CI | `docker compose up -d` |
 | Your Mac (development) | built from `../backend` | `docker compose -f compose.yaml -f compose.build.yaml up -d --build` |
 
-Both are `linux/arm64`, so what runs on an Apple Silicon Mac runs on the Pi.
+Use a 64-bit Linux OS on the Orange Pi. The published image targets Linux ARM64.
 
 ## How the image gets published
 
-Two workflows, with a hard split between checking and shipping:
+[CI and release setup](https://github.com/YuvalAnteby/AURA/wiki/CICD) covers required checks and repository settings.
+After a green backend push to `main`, the same run publishes the ARM64 image tested with Mosquitto.
+Deployment stays manual. The Pi pulls a prebuilt image and keeps its database in a named volume.
 
-- **`.github/workflows/ci.yml` (CI)** runs every check, on every PR into `dev`/`main` and every push to `main`. Each job only runs when its own files change (a skipped job counts as passed):
-
-  | Job | Runs when | Does |
-  |---|---|---|
-  | Scan for secrets | always | gitleaks over the whole git history |
-  | Check backend | `backend/` changed | format, lint, typecheck, tests, migration check, build |
-  | Build and scan backend image | `backend/` changed | arm64 image build; Trivy fails on HIGH/CRITICAL CVEs that have a fix, or any secret in the image |
-  | Compile firmware | `firmware/esp32-ir-node/` changed | PlatformIO compile |
-
-  A change to `ci.yml` itself runs every job.
-
-- **`.github/workflows/cd.yml` (CD)** runs only after CI passed on a push to `main`. It checks nothing and builds nothing: it pushes the image CI already built and scanned, and on a release adds the version tags to that same image. What ships is exactly what was scanned.
-
-| Tag | Published when | Use it for |
-|---|---|---|
-| `X.Y.Z` (e.g. `0.1.0`) | a release (below) | **the Pi**: pin it in `.env` |
-| `latest` | a release: always the newest one | the Pi, if you want every release automatically |
-| `main` | every merge to `main` that touches `backend/` | trying unreleased work |
-| `sha-<7-char commit>` | both of the above | pinning an exact build |
-
-The image contains no passwords: those live only in `.env` and `mosquitto/passwd` on the machine that runs it.
+| Image tag | Use |
+|---|---|
+| `X.Y.Z` | Pin a release on the Pi |
+| `latest` | Most recently promoted release |
+| `main` | Test an unreleased backend build |
+| `sha-<full commit SHA>` | Select a specific build |
 
 ### Releases (release-please)
 
-After each merge to `main`, release-please keeps one **release PR** open. It bumps `backend/package.json` from the conventional commits since the last release (`fix:` → patch, `feat:` → minor; below 1.0 a breaking change is a minor too) and updates `backend/CHANGELOG.md`. Merging it tags `backend-vX.Y.Z`, creates the GitHub release, and CD tags the image CI verified for that commit as `X.Y.Z` and `latest` (no rebuild). `/health` and Swagger report the running version.
-
-Commit messages are the input, so keep the `type(scope): summary` format. Only `feat`, `fix` and breaking changes (`feat!:` or a `BREAKING CHANGE:` footer) bump the version; `ci`, `test`, `docs` and `chore` don't.
-
-One-time repo setting, or release-please can't open its PR: GitHub → Settings → Actions → General → Workflow permissions → tick **Allow GitHub Actions to create and approve pull requests**. PRs opened by the workflow's token don't trigger CI, so the release PR shows no checks. That's safe: merging it is a push to `main`, CI runs on it, and CD only tags a release image that passed.
-
-After the first publish, make the package public once (GitHub → your profile → Packages → `aura-backend` → Package settings → Change visibility), so the Pi can pull without logging in. The repo is public and the image holds no secrets, so that exposes nothing new.
+Release Please opens a version and changelog PR for the backend. Review it and let CI pass before merging.
+The release creates a `backend-vX.Y.Z` Git tag and a GitHub release. CD promotes the verified image for that commit to `X.Y.Z` and `latest`.
+Check that the package is accessible from the Pi. For a private package, log in to GHCR with read access before pulling.
 
 ## Pi: first-time setup
 
@@ -78,7 +61,7 @@ To pin or roll back, set `AURA_TAG=<version>` (e.g. `0.1.0`) in `.env` and run `
 
 ## Pi: checks only the Pi can do
 
-Everything in the code is covered by CI and by running the stack on a Mac. These depend on the Pi itself, so check them once after setting it up:
+Verify these on the Pi after setup or a deployment change:
 
 - [ ] Docker starts at boot, and after `sudo reboot` both containers come back (`docker compose ps`: backend `healthy`).
 - [ ] An ESP (or `mosquitto_sub` from a laptop on the same Wi-Fi) reaches the Pi on port 1883: no host firewall in the way.
