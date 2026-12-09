@@ -6,17 +6,16 @@ on:
   # workflow never starts stays pending forever. The changes job skips instead.
   pull_request:
     branches: [main, dev]
-  push:
-    branches: [main]
-    paths:
-      - "backend/**"
-      - ".github/workflows/backend.yml"
+  # On main these checks run inside publish-backend.yml, which only pushes the image if they pass.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A literal prefix: when called from publish-backend.yml, github.workflow is the caller's name,
+  # and sharing the caller's group would make the two runs block each other.
+  group: backend-checks-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

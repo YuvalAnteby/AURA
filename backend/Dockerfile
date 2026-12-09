@@ -1,4 +1,5 @@
-# Multi-arch: builds natively on the Pi (arm64) and on a laptop (amd64/arm64).
+# CI builds it for linux/arm64 (the Pi) and pushes it to ghcr.io/yuvalanteby/aura-backend
+# (.github/workflows/publish-backend.yml). It holds no secrets: those come from deploy/.env.
 FROM node:26-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -7,13 +8,23 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY tsconfig.json tsconfig.build.json ./
 COPY src src
-RUN npm run build && npm prune --omit=dev
+# prune keeps TypeScript because @nestjs/swagger lists it as an optional peer (for its unused
+# plugin): a 26 MB Go binary the app never runs, and that the CVE scan flags. Drop it by hand.
+RUN npm run build && npm prune --omit=dev \
+  && rm -rf node_modules/typescript node_modules/@typescript
 
 FROM node:26-slim
+LABEL org.opencontainers.image.source="https://github.com/YuvalAnteby/AURA"
 ENV NODE_ENV=production
+ENV DB_PATH=/data/aura.db
 WORKDIR /app
-# /data holds the SQLite file; a named volume mounted here inherits this ownership.
-RUN mkdir /data && chown node:node /data
+# Debian security fixes reach the archive before a new node:26-slim is published.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
+  # /data holds the SQLite file; a named volume mounted here inherits this ownership.
+  && mkdir /data && chown node:node /data \
+  # The app only needs node; npm, npx and corepack are unused attack surface (and CVE scan noise).
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/dist dist
