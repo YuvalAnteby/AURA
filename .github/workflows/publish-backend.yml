@@ -1,6 +1,9 @@
 name: Publish backend image
 
-# Merges to main publish ghcr.io/yuvalanteby/aura-backend for the Pi (linux/arm64), only after:
+# Publishes ghcr.io/yuvalanteby/aura-backend for the Pi (linux/arm64):
+#   - every merge to main touching backend/: sha-<commit> and main (for testing)
+#   - every release (called by release.yml with a version): X.Y.Z and latest, plus sha-<commit>
+# Only after:
 #   1. no secrets anywhere in the git history (gitleaks)
 #   2. the backend checks pass: format, lint, typecheck, tests, migrations, build (backend.yml)
 #   3. the built image has no fixable HIGH/CRITICAL CVE and no secret inside (Trivy)
@@ -15,6 +18,13 @@ on:
       - ".github/workflows/backend.yml"
   # Manual runs on other branches build and scan but don't push.
   workflow_dispatch:
+  # From release.yml when release-please creates a release.
+  workflow_call:
+    inputs:
+      version:
+        description: Release version (X.Y.Z) to tag the image with; also tags latest
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -71,9 +81,19 @@ jobs:
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
+          VERSION: ${{ inputs.version }} # empty unless called by release.yml
         run: |
+          src="$IMAGE:sha-${GITHUB_SHA::7}"
+          tags="$src"
+          if [ -n "$VERSION" ]; then
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad version: $VERSION"; exit 1; }
+            tags="$tags $IMAGE:$VERSION $IMAGE:latest" # latest = newest release
+          else
+            tags="$tags $IMAGE:main" # newest merge, not a release
+          fi
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          docker tag "$IMAGE:sha-${GITHUB_SHA::7}" "$IMAGE:latest"
-          docker push "$IMAGE:sha-${GITHUB_SHA::7}"
-          docker push "$IMAGE:latest"
+          for t in $tags; do
+            docker tag "$src" "$t"
+            docker push "$t"
+          done
           docker logout ghcr.io

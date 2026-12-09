@@ -20,6 +20,10 @@ npm run dev        # tsc --watch + node --watch
 | `migration:generate -- src/db/migrations/<Name>` | diff the entities against `DB_PATH` and write a migration     |
 | `migration:check`                                | fail if the entities and the migrations disagree (runs in CI) |
 
+## Versions and releases
+
+`version` in `package.json` is managed by release-please: don't edit it by hand. It's bumped from conventional commit messages (`fix:` patch, `feat:` minor) when the release PR is merged, and shown by `/health` and Swagger. Details: [deploy/README.md](../deploy/README.md#releases-release-please).
+
 ## Database
 
 SQLite through TypeORM and `better-sqlite3`, in WAL mode. `synchronize` is off: schema changes go through migrations, which run at startup.

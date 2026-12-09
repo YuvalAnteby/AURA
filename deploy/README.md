@@ -11,13 +11,28 @@ Both are `linux/arm64`, so what runs on an Apple Silicon Mac runs on the Pi.
 
 ## How the image gets published
 
-Every merge to `main` that touches `backend/` runs `.github/workflows/publish-backend.yml`. It only pushes the image when all of these pass:
+Every push to `ghcr.io/yuvalanteby/aura-backend` goes through `.github/workflows/publish-backend.yml`, which only pushes when all of these pass:
 
 1. **No secrets in the git history** (gitleaks, every commit).
 2. **Backend checks:** format, lint, typecheck, tests, migration check, build (`backend.yml`).
 3. **The built image** has no HIGH or CRITICAL CVE that has a fix, and no secret inside (Trivy).
 
-Each image is tagged `sha-<7-char commit>` and `latest`. It contains no passwords: those live only in `.env` and `mosquitto/passwd` on the machine that runs it.
+| Tag | Published when | Use it for |
+|---|---|---|
+| `X.Y.Z` (e.g. `0.1.0`) | a release (below) | **the Pi**: pin it in `.env` |
+| `latest` | a release: always the newest one | the Pi, if you want every release automatically |
+| `main` | every merge to `main` that touches `backend/` | trying unreleased work |
+| `sha-<7-char commit>` | both of the above | pinning an exact build |
+
+The image contains no passwords: those live only in `.env` and `mosquitto/passwd` on the machine that runs it.
+
+### Releases (release-please)
+
+After each merge to `main`, release-please keeps one **release PR** open. It bumps `backend/package.json` from the conventional commits since the last release (`fix:` → patch, `feat:` → minor; below 1.0 a breaking change is a minor too) and updates `backend/CHANGELOG.md`. Merging it tags `backend-vX.Y.Z`, creates the GitHub release and publishes the image as `X.Y.Z` and `latest`. `/health` and Swagger report the running version.
+
+Commit messages are the input, so keep the `type(scope): summary` format. Only `feat`, `fix` and breaking changes (`feat!:` or a `BREAKING CHANGE:` footer) bump the version; `ci`, `test`, `docs` and `chore` don't.
+
+One-time repo setting, or release-please can't open its PR: GitHub → Settings → Actions → General → Workflow permissions → tick **Allow GitHub Actions to create and approve pull requests**. PRs opened by the workflow's token don't trigger CI, so the release PR shows no checks; that's fine, because publishing re-runs every gate.
 
 After the first publish, make the package public once (GitHub → your profile → Packages → `aura-backend` → Package settings → Change visibility), so the Pi can pull without logging in. The repo is public and the image holds no secrets, so that exposes nothing new.
 
@@ -45,12 +60,12 @@ Put the `backend` password in `.env` as `MQTT_PASSWORD`. Each ESP's password goe
 ## Pi: update and roll back
 
 ```bash
-docker compose pull && docker compose up -d   # newest published image (AURA_TAG=latest)
+docker compose pull && docker compose up -d   # the image AURA_TAG names (latest = newest release)
 git pull && docker compose up -d              # after a change to compose.yaml or mosquitto/
 docker compose restart mosquitto              # after a change to mosquitto/acl or mosquitto.conf
 ```
 
-To pin or roll back, set `AURA_TAG=sha-<commit>` in `.env` (tags are listed on the package page) and run `docker compose up -d`.
+To pin or roll back, set `AURA_TAG=<version>` (e.g. `0.1.0`) in `.env` and run `docker compose pull && docker compose up -d`. Versions are on the GitHub releases page; every tag is on the package page. Before the first release there's no `latest` yet: use `AURA_TAG=main`.
 
 ## Pi: checks only the Pi can do
 
