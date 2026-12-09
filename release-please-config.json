@@ -4,6 +4,7 @@
   "packages": {
     "backend": {
       "release-type": "node",
+      "initial-version": "0.1.0",
       "component": "backend",
       "changelog-path": "CHANGELOG.md"
     }
