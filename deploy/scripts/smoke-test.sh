@@ -5,7 +5,11 @@ version=$(jq -er .version backend/package.json)
 work=$(mktemp -d)
 cp deploy/compose*.yaml "$work/"
 mkdir "$work/mosquitto"
-cp deploy/mosquitto/{acl,mosquitto.conf} "$work/mosquitto/"
+cp deploy/mosquitto/mosquitto.conf "$work/mosquitto/"
+# Before PR #10 is integrated, the parent branch still tracks the ACL directly.
+acl=deploy/mosquitto/acl.example
+if [[ ! -f "$acl" ]]; then acl=deploy/mosquitto/acl; fi
+cp "$acl" "$work/mosquitto/acl"
 cd "$work"
 export COMPOSE_PROJECT_NAME="aura-ci-$$"
 password=$(openssl rand -hex 24)
