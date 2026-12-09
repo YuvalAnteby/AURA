@@ -1,5 +1,5 @@
-# CI builds it for linux/arm64 (the Pi) and pushes it to ghcr.io/yuvalanteby/aura-backend
-# (.github/workflows/publish-backend.yml). It holds no secrets: those come from deploy/.env.
+# CI builds and scans it for linux/arm64 (the Pi); CD pushes that same image to
+# ghcr.io/yuvalanteby/aura-backend (.github/workflows/ci.yml, cd.yml). No secrets: see deploy/.env.
 FROM node:26-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./

@@ -1,0 +1,116 @@
+name: CD
+
+# Runs only after CI passed on a push to main. It checks nothing and builds nothing: it publishes
+# the backend image CI already built and scanned, and on a release retags that same image.
+#   every green main push that changed backend/  -> sha-<commit>, main
+#   merging the release-please PR                -> X.Y.Z, latest (latest = newest release)
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-main
+  cancel-in-progress: false # never cancel a push halfway
+
+env:
+  IMAGE: ghcr.io/yuvalanteby/aura-backend
+
+jobs:
+  publish:
+    name: Publish backend image
+    # A push to main in this repo (not a PR from a fork's main), and CI fully green.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # the CI run's artifact
+      packages: write
+    steps:
+      - name: Get the image CI verified
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
+            -q '[.artifacts[] | select(.name == "backend-image")] | length')
+          if [ "$count" = 0 ]; then
+            echo "::notice::backend/ didn't change in CI run $RUN_ID: nothing to publish"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n backend-image -D image
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push
+        if: steps.image.outputs.found == 'true'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          docker load < image/backend-image.tar.gz
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          for tag in "sha-${SHA::7}" main; do
+            docker tag aura-backend:ci "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+          docker logout ghcr.io
+
+  release:
+    # release-please keeps one release PR open for backend/: it bumps backend/package.json from
+    # the conventional commits (fix -> patch, feat -> minor; below 1.0 a breaking change is a
+    # minor too) and writes backend/CHANGELOG.md. Merging it tags backend-vX.Y.Z and creates the
+    # GitHub release.
+    name: Release PR / release
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # tags and releases
+      pull-requests: write # the release PR
+      issues: write # its labels
+    outputs:
+      released: ${{ steps.release.outputs['backend--release_created'] }}
+      version: ${{ steps.release.outputs['backend--version'] }}
+      sha: ${{ steps.release.outputs['backend--sha'] }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  promote:
+    name: Promote the release image
+    needs: release
+    if: needs.release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - name: Tag the verified image with the version
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          VERSION: ${{ needs.release.outputs.version }}
+          SHA: ${{ needs.release.outputs.sha }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Bad version: $VERSION"; exit 1; }
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          src="$IMAGE:sha-${SHA::7}"
+          docker buildx imagetools inspect "$src" > /dev/null \
+            || { echo "::error::No verified image $src for the release commit"; exit 1; }
+          # Same digest under new tags: the release is exactly the image CI scanned.
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" --tag "$IMAGE:latest" "$src"
+          docker logout ghcr.io

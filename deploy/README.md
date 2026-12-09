@@ -11,11 +11,20 @@ Both are `linux/arm64`, so what runs on an Apple Silicon Mac runs on the Pi.
 
 ## How the image gets published
 
-Every push to `ghcr.io/yuvalanteby/aura-backend` goes through `.github/workflows/publish-backend.yml`, which only pushes when all of these pass:
+Two workflows, with a hard split between checking and shipping:
 
-1. **No secrets in the git history** (gitleaks, every commit).
-2. **Backend checks:** format, lint, typecheck, tests, migration check, build (`backend.yml`).
-3. **The built image** has no HIGH or CRITICAL CVE that has a fix, and no secret inside (Trivy).
+- **`.github/workflows/ci.yml` (CI)** runs every check, on every PR into `dev`/`main` and every push to `main`. Each job only runs when its own files change (a skipped job counts as passed):
+
+  | Job | Runs when | Does |
+  |---|---|---|
+  | Scan for secrets | always | gitleaks over the whole git history |
+  | Check backend | `backend/` changed | format, lint, typecheck, tests, migration check, build |
+  | Build and scan backend image | `backend/` changed | arm64 image build; Trivy fails on HIGH/CRITICAL CVEs that have a fix, or any secret in the image |
+  | Compile firmware | `firmware/esp32-ir-node/` changed | PlatformIO compile |
+
+  A change to `ci.yml` itself runs every job.
+
+- **`.github/workflows/cd.yml` (CD)** runs only after CI passed on a push to `main`. It checks nothing and builds nothing: it pushes the image CI already built and scanned, and on a release adds the version tags to that same image. What ships is exactly what was scanned.
 
 | Tag | Published when | Use it for |
 |---|---|---|
@@ -28,11 +37,11 @@ The image contains no passwords: those live only in `.env` and `mosquitto/passwd
 
 ### Releases (release-please)
 
-After each merge to `main`, release-please keeps one **release PR** open. It bumps `backend/package.json` from the conventional commits since the last release (`fix:` → patch, `feat:` → minor; below 1.0 a breaking change is a minor too) and updates `backend/CHANGELOG.md`. Merging it tags `backend-vX.Y.Z`, creates the GitHub release and publishes the image as `X.Y.Z` and `latest`. `/health` and Swagger report the running version.
+After each merge to `main`, release-please keeps one **release PR** open. It bumps `backend/package.json` from the conventional commits since the last release (`fix:` → patch, `feat:` → minor; below 1.0 a breaking change is a minor too) and updates `backend/CHANGELOG.md`. Merging it tags `backend-vX.Y.Z`, creates the GitHub release, and CD tags the image CI verified for that commit as `X.Y.Z` and `latest` (no rebuild). `/health` and Swagger report the running version.
 
 Commit messages are the input, so keep the `type(scope): summary` format. Only `feat`, `fix` and breaking changes (`feat!:` or a `BREAKING CHANGE:` footer) bump the version; `ci`, `test`, `docs` and `chore` don't.
 
-One-time repo setting, or release-please can't open its PR: GitHub → Settings → Actions → General → Workflow permissions → tick **Allow GitHub Actions to create and approve pull requests**. PRs opened by the workflow's token don't trigger CI, so the release PR shows no checks; that's fine, because publishing re-runs every gate.
+One-time repo setting, or release-please can't open its PR: GitHub → Settings → Actions → General → Workflow permissions → tick **Allow GitHub Actions to create and approve pull requests**. PRs opened by the workflow's token don't trigger CI, so the release PR shows no checks. That's safe: merging it is a push to `main`, CI runs on it, and CD only tags a release image that passed.
 
 After the first publish, make the package public once (GitHub → your profile → Packages → `aura-backend` → Package settings → Change visibility), so the Pi can pull without logging in. The repo is public and the image holds no secrets, so that exposes nothing new.
 
