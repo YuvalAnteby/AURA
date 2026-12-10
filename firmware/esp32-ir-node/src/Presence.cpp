@@ -35,7 +35,9 @@ void networkTask(void*) {
         Serial.printf("Wi-Fi disconnected (reason %u)\n", info.wifi_sta_disconnected.reason);
     }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
     WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) {
-        Serial.println("Wi-Fi acquired an IPv4 address");
+        Serial.printf("Wi-Fi IP %s, mask %s, gateway %s, broker %s:1883\n",
+                      WiFi.localIP().toString().c_str(), WiFi.subnetMask().toString().c_str(),
+                      WiFi.gatewayIP().toString().c_str(), AURA_BROKER_HOST);
     }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(false);
