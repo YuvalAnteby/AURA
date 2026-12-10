@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <Arduino.h>
 #include <WiFi.h>
 #include <PubSubClient.h>
@@ -46,7 +47,7 @@ void networkTask(void*) {
                 wifiStarted = now;
                 // Allow enough time for association and DHCP on the first attempt.
                 wifiWait = 8000 + wifiRetry;
-                wifiRetry = min(wifiRetry * 2, 24000U);
+                wifiRetry = std::min<uint32_t>(wifiRetry * 2, 24000U);
             }
         } else {
             wifiWait = 0;
@@ -63,7 +64,7 @@ void networkTask(void*) {
                 } else {
                     socket.stop();
                     mqttWait = mqttRetry;
-                    mqttRetry = min(mqttRetry * 2, 32000U);
+                    mqttRetry = std::min<uint32_t>(mqttRetry * 2, 32000U);
                 }
                 mqttStarted = millis();
             }
