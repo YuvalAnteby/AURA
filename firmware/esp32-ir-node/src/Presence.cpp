@@ -31,6 +31,12 @@ void networkTask(void*) {
         return;
     }
 
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+        Serial.printf("Wi-Fi disconnected (reason %u)\n", info.wifi_sta_disconnected.reason);
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) {
+        Serial.println("Wi-Fi acquired an IPv4 address");
+    }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(false);
     uint32_t wifiRetry = 1000, mqttRetry = 1000;
@@ -43,6 +49,7 @@ void networkTask(void*) {
             mqttWait = 0;
             mqttRetry = 1000;
             if (now - wifiStarted >= wifiWait) {
+                Serial.printf("Starting Wi-Fi connection (status %d)\n", WiFi.status());
                 WiFi.begin(AURA_WIFI_SSID, AURA_WIFI_PASSWORD);
                 wifiStarted = now;
                 // Allow enough time for association and DHCP on the first attempt.
@@ -55,6 +62,7 @@ void networkTask(void*) {
             if (mqtt.connected()) {
                 mqtt.loop();
             } else if (now - mqttStarted >= mqttWait) {
+                Serial.println("Connecting to MQTT broker");
                 if (mqtt.connect(node, node, AURA_NODE_PASSWORD, statusTopic, 0, true,
                                  "offline", true) && mqtt.subscribe(commandTopic, 0) &&
                     mqtt.publish(statusTopic, "online", true)) {
@@ -62,6 +70,7 @@ void networkTask(void*) {
                     mqttRetry = 1000;
                     mqttWait = 0;
                 } else {
+                    Serial.printf("MQTT setup failed (client state %d)\n", mqtt.state());
                     socket.stop();
                     mqttWait = mqttRetry;
                     mqttRetry = std::min<uint32_t>(mqttRetry * 2, 32000U);
