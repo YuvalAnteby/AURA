@@ -23,9 +23,12 @@ void sendMute() {
     Serial.println("Mute command sent.");
 }
 
+void startPresence();
+
 void setup() {
     Serial.begin(115200);
     delay(1000);
+    startPresence();
 
     Serial.println();
     Serial.println("AURA - NEC replay test");
