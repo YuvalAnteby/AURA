@@ -28,8 +28,12 @@ cleanup() {
 trap cleanup EXIT
 docker compose -f compose.yaml config --quiet
 docker compose -f compose.yaml -f compose.build.yaml config --quiet
-docker run --rm -v "$work/mosquitto:/mosquitto/config" eclipse-mosquitto:2 \
-  mosquitto_passwd -c -b /mosquitto/config/passwd backend "$password"
+docker run --rm --entrypoint sh -v "$work/mosquitto:/mosquitto/config" eclipse-mosquitto:2 -ec '
+  cd /mosquitto/config
+  mosquitto_passwd -c -b passwd backend "$1"
+  chown mosquitto:mosquitto passwd
+  chmod 600 passwd
+' sh "$password"
 compose up -d --no-build
 for attempt in {1..30}; do
   if curl -fsS --max-time 2 http://127.0.0.1:3000/health |
