@@ -1,0 +1,121 @@
+name: CI
+on:
+  # Stacked PRs can target any feature branch.
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Queue bursts of main pushes so a later docs push cannot displace a release.
+concurrency:
+  group: ci-${{ github.ref }}
+  queue: max
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      backend: ${{ steps.paths.outputs.backend }}
+      firmware: ${{ steps.paths.outputs.firmware }}
+      publish: ${{ steps.paths.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          # On main compare with the previous tip. PRs use their actual target branch.
+          base: ${{ github.base_ref || github.ref_name }}
+          filters: |
+            backend:
+              - 'backend/**'
+              - 'deploy/**'
+              - '.github/workflows/backend-*.yml'
+              - '.github/workflows/ci.yml'
+              - 'release-please-config.json'
+              - '.release-please-manifest.json'
+            firmware:
+              - 'firmware/**'
+              - '.github/workflows/firmware-ci.yml'
+              - '.github/workflows/ci.yml'
+            publish:
+              - 'backend/**'
+
+  secrets:
+    name: Scan for secrets
+    # Always: a secret can land in any file (the firmware's secrets.h is the likeliest).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # every commit: a secret removed later is still leaked
+      - name: gitleaks
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --redact --verbose --no-banner
+
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    uses: ./.github/workflows/backend-ci.yml
+    with:
+      publish: ${{ github.event_name == 'push' && needs.changes.outputs.publish == 'true' }}
+
+  firmware:
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
+    uses: ./.github/workflows/firmware-ci.yml
+
+  gate:
+    name: CI passed
+    needs: [changes, secrets, backend, firmware]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check backend PR title for squash merges
+        if: github.event_name == 'pull_request' && needs.changes.outputs.publish == 'true'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|perf|refactor|test|docs|build|ci|chore|style|revert)(\([^)]+\))?!?: .+'
+          if ! [[ "$TITLE" =~ $pattern ]]; then
+            echo "::error::Use a Conventional Commit title, e.g. feat(backend): add room search"
+            exit 1
+          fi
+      - name: Require successful checks for every selected service
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            .changes.result == "success" and .secrets.result == "success" and
+            all(["backend", "firmware"][] as $job | [ .changes.outputs[$job], .[$job].result ];
+              . == ["true", "success"] or . == ["false", "skipped"])
+          ' <<< "$RESULTS"
+
+  publish:
+    needs: [changes, gate]
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' && needs.gate.result == 'success' &&
+      needs.changes.outputs.publish == 'true'
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: write
+      issues: write
+    uses: ./.github/workflows/backend-cd.yml

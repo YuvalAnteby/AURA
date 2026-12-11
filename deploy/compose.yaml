@@ -18,7 +18,10 @@ services:
     logging: *logging
 
   backend:
-    build: ../backend
+    # The image CI publishes after the secret scan, the checks and the CVE scan pass.
+    # Pin a release with AURA_TAG=X.Y.Z in .env (also how to roll back). On your Mac,
+    # build from source instead: see compose.build.yaml.
+    image: ghcr.io/yuvalanteby/aura-backend:${AURA_TAG:-latest}
     restart: unless-stopped
     depends_on:
       - mosquitto

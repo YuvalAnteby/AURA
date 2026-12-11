@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { VERSION } from './version.js';
 
 export const SWAGGER_UI_PATH = 'docs';
 export const OPENAPI_JSON_PATH = 'docs/openapi.json';
@@ -16,7 +17,7 @@ export function setupSwagger(app: INestApplication): void {
       'Backend of the AURA IR hub. No auth: reachable only through Tailscale. ' +
         'Errors use the ErrorResponse shape. Architecture: GitHub issue #3.',
     )
-    .setVersion('1.0')
+    .setVersion(VERSION)
     .build();
   SwaggerModule.setup(SWAGGER_UI_PATH, app, SwaggerModule.createDocument(app, config), {
     jsonDocumentUrl: OPENAPI_JSON_PATH,
