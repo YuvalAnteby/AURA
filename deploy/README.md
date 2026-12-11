@@ -14,6 +14,8 @@ cp .env.example .env
 cp -n mosquitto/acl.example mosquitto/acl
 mqtt_passwd() { docker run --rm -it -v "$PWD/mosquitto:/mosquitto/config" eclipse-mosquitto:2 mosquitto_passwd "$@"; }
 mqtt_passwd -c /mosquitto/config/passwd backend
+# Set MQTT_PASSWORD in deploy/.env to the same backend password before starting Compose.
+
 mqtt_passwd /mosquitto/config/passwd monitor
 
 # Repeat for each board using its own node ID and unique password.

@@ -15,6 +15,22 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ DB_PATH: ' ' })).toThrow(/DB_PATH/);
   });
 
+  it('reads the MQTT settings and validates them', () => {
+    expect(
+      loadConfig({
+        MQTT_URL: 'mqtt://mosquitto:1883',
+        MQTT_USERNAME: 'backend',
+        MQTT_PASSWORD: 'pw',
+      }),
+    ).toMatchObject({
+      mqttUrl: 'mqtt://mosquitto:1883',
+      mqttUsername: 'backend',
+      mqttPassword: 'pw',
+    });
+    expect(() => loadConfig({ MQTT_URL: 'http://x' })).toThrow(/MQTT_URL/);
+    expect(() => loadConfig({ MQTT_USERNAME: 'backend' })).toThrow(/MQTT_PASSWORD/);
+  });
+
   it.each(['abc', '0', '70000', '3.5'])('rejects PORT=%s', (port) => {
     expect(() => loadConfig({ PORT: port })).toThrow(/PORT must be an integer/);
   });
