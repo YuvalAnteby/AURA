@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { Aedes } from 'aedes';
 import { AppModule } from '../src/app.module.js';
 import { AppConfig } from '../src/config.js';
+import { setupSwagger } from '../src/swagger.js';
 
 export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   // Port 1 refuses connections at once: no broker unless a test starts one.
@@ -11,12 +12,14 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     port: 0,
     dbPath: ':memory:',
     mqttUrl: 'mqtt://127.0.0.1:1',
+    swagger: true,
     ...overrides,
   });
 }
 
 export async function startApp(config = testConfig()): Promise<INestApplication> {
   const app = await NestFactory.create(AppModule.register(config), { logger: false });
+  if (config.swagger) setupSwagger(app); // same as main.ts
   await app.listen(0);
   return app;
 }
