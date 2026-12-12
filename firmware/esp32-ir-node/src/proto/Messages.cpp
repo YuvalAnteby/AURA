@@ -8,6 +8,10 @@
 namespace proto {
 namespace {
 
+/**
+ * @param c a character.
+ * @return the value of hex digit `c` (either case), or -1 if it is not one.
+ */
 int hexDigit(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -15,12 +19,22 @@ int hexDigit(char c) {
     return -1;
 }
 
-// Reads a buffer for ArduinoJson and remembers where parsing stopped, so trailing
-// bytes after the object can be rejected.
+/**
+ * Reads a buffer for ArduinoJson and remembers where parsing stopped, so trailing
+ * bytes after the object can be rejected.
+ */
 struct BufferReader {
     const char* p;
     const char* end;
+
+    /** @return the next byte, or -1 at the end of the buffer. */
     int read() { return p < end ? static_cast<unsigned char>(*p++) : -1; }
+
+    /**
+     * Copies up to `n` bytes into `out`.
+     *
+     * @return the number of bytes copied; fewer than `n` at the end of the buffer.
+     */
     size_t readBytes(char* out, size_t n) {
         size_t count = std::min(n, static_cast<size_t>(end - p));
         memcpy(out, p, count);
@@ -29,13 +43,24 @@ struct BufferReader {
     }
 };
 
-// A string without embedded NULs (a JSON "\u0000" would truncate it), otherwise "".
+/**
+ * Reads a JSON string field.
+ *
+ * @param v the field.
+ * @return its text, or "" when it is missing, not a string, or contains an embedded
+ *         NUL (a JSON "\u0000", which would silently truncate it).
+ */
 const char* text(JsonVariantConst v) {
     JsonString s = v.as<JsonString>();
     return s.c_str() && strlen(s.c_str()) == s.size() ? s.c_str() : "";
 }
 
-// "0x" followed by hex digits only; returns the digits or nullptr.
+/**
+ * Checks a hex string field: "0x" followed by at least one hex digit and nothing else.
+ *
+ * @param v the field.
+ * @return the digits after "0x", or nullptr if the field is not such a string.
+ */
 const char* hexDigits(JsonVariantConst v) {
     const char* s = text(v);
     if (s[0] != '0' || (s[1] != 'x' && s[1] != 'X') || !s[2]) {
@@ -47,6 +72,13 @@ const char* hexDigits(JsonVariantConst v) {
     return s + 2;
 }
 
+/**
+ * Reads a code value. Hex strings keep all 64 bits, which JSON numbers cannot.
+ *
+ * @param v   the "value" field, e.g. "0x8E700FF".
+ * @param out the parsed value.
+ * @return false if the field is not a hex string of 1 to 16 digits.
+ */
 bool parseValue(JsonVariantConst v, uint64_t& out) {
     const char* d = hexDigits(v);
     if (!d || strlen(d) > 16) return false;
@@ -55,7 +87,13 @@ bool parseValue(JsonVariantConst v, uint64_t& out) {
     return true;
 }
 
-// Two digits per byte, so leading zero bytes are kept.
+/**
+ * Reads an AC state frame, two hex digits per byte, so leading zero bytes are kept.
+ *
+ * @param v   the "state" field, e.g. "0x0950204000204050".
+ * @param out the frame bytes in order.
+ * @return false on an odd digit count or more than MAX_STATE_BYTES bytes.
+ */
 bool parseState(JsonVariantConst v, std::vector<uint8_t>& out) {
     const char* d = hexDigits(v);
     size_t n = d ? strlen(d) : 0;
@@ -65,6 +103,13 @@ bool parseState(JsonVariantConst v, std::vector<uint8_t>& out) {
     return true;
 }
 
+/**
+ * Checks a protocol name's form only; whether the IR library knows it is the
+ * ProtocolCheck's job.
+ *
+ * @param s the name.
+ * @return true for 1 to MAX_PROTOCOL_LENGTH letters, digits or underscores.
+ */
 bool validProtocolName(const char* s) {
     size_t n = strlen(s);
     if (n == 0 || n > MAX_PROTOCOL_LENGTH) return false;
@@ -74,6 +119,16 @@ bool validProtocolName(const char* s) {
     return true;
 }
 
+/**
+ * Reads an integer field within a range. Rejects floats, strings, negatives and values
+ * that do not fit in T.
+ *
+ * @param v        the field.
+ * @param min      the smallest accepted value.
+ * @param max      the largest accepted value.
+ * @param out      the value; it may be set even when the range check fails.
+ * @return whether the field is an integer in [min, max].
+ */
 template <typename T>
 bool readUint(JsonVariantConst v, T min, T max, T& out) {
     if (!v.is<T>()) return false;
@@ -81,6 +136,14 @@ bool readUint(JsonVariantConst v, T min, T max, T& out) {
     return out >= min && out <= max;
 }
 
+/**
+ * Parses and validates one `ir` step.
+ *
+ * @param ir            the step's "ir" object.
+ * @param s             the parsed signal.
+ * @param knownProtocol see parseCommand.
+ * @return nullptr on success, otherwise the rejection reason.
+ */
 const char* parseSignal(JsonVariantConst ir, Signal& s, ProtocolCheck knownProtocol) {
     if (!ir.is<JsonObjectConst>()) return "bad_signal";
     const char* kind = text(ir["kind"]);
@@ -115,6 +178,13 @@ const char* parseSignal(JsonVariantConst ir, Signal& s, ProtocolCheck knownProto
     return readUint<uint16_t>(ir["bits"], 1, 64, s.bits) ? nullptr : "bad_bits";
 }
 
+/**
+ * Formats bytes as "0x" plus two uppercase digits per byte, keeping leading zeros.
+ *
+ * @param bytes the bytes.
+ * @param n     how many.
+ * @return the hex string, e.g. "0x0950".
+ */
 std::string hex(const uint8_t* bytes, size_t n) {
     static const char digits[] = "0123456789ABCDEF";
     std::string out = "0x";
@@ -125,6 +195,12 @@ std::string hex(const uint8_t* bytes, size_t n) {
     return out;
 }
 
+/**
+ * Formats a code value as "0x" plus uppercase digits, without leading zeros.
+ *
+ * @param v the value.
+ * @return the hex string, e.g. "0x8E700FF"; zero is "0x0".
+ */
 std::string hex(uint64_t v) {
     static const char digits[] = "0123456789ABCDEF";
     std::string d;
@@ -135,6 +211,10 @@ std::string hex(uint64_t v) {
     return "0x" + d;
 }
 
+/**
+ * @param doc the document.
+ * @return `doc` as compact JSON.
+ */
 std::string serialize(const JsonDocument& doc) {
     std::string out;
     serializeJson(doc, out);
@@ -143,6 +223,7 @@ std::string serialize(const JsonDocument& doc) {
 
 }  // namespace
 
+/** Validates the size, the JSON itself, then the id, the type and each step in order. */
 const char* parseCommand(const char* json, size_t length, Command& out,
                          ProtocolCheck knownProtocol) {
     out = Command();
@@ -188,6 +269,7 @@ const char* parseCommand(const char* json, size_t length, Command& out,
     return nullptr;
 }
 
+/** See Messages.h. */
 std::string resultReply(const std::string& id, const char* result, const char* reason) {
     JsonDocument doc;
     if (!id.empty()) doc["id"] = id;
@@ -196,6 +278,7 @@ std::string resultReply(const std::string& id, const char* result, const char* r
     return serialize(doc);
 }
 
+/** Writes only the fields of the signal's kind, in the order the contract shows them. */
 std::string learnedReply(const std::string& id, const Signal& s) {
     JsonDocument doc;
     doc["id"] = id;
