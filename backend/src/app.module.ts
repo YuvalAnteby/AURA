@@ -1,7 +1,11 @@
-import { Module, type DynamicModule } from '@nestjs/common';
+import { Module, ValidationPipe, type DynamicModule } from '@nestjs/common';
+import { APP_PIPE } from '@nestjs/core';
 import { AppConfig } from './config.js';
 import { DatabaseModule } from './db/database.module.js';
 import { HealthController } from './health.controller.js';
+import { MqttModule } from './mqtt/mqtt.module.js';
+import { NodesModule } from './nodes/nodes.module.js';
+import { RoomsModule } from './rooms/rooms.module.js';
 
 @Module({})
 export class AppModule {
@@ -9,8 +13,19 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      imports: [DatabaseModule],
-      providers: [{ provide: AppConfig, useValue: config }],
+      imports: [DatabaseModule, MqttModule, NodesModule, RoomsModule],
+      providers: [
+        { provide: AppConfig, useValue: config },
+        // Every request body is validated against its DTO; unknown fields are a 400.
+        {
+          provide: APP_PIPE,
+          useValue: new ValidationPipe({
+            whitelist: true,
+            forbidNonWhitelisted: true,
+            transform: true,
+          }),
+        },
+      ],
       exports: [AppConfig],
       controllers: [HealthController],
     };

@@ -18,16 +18,21 @@ services:
     logging: *logging
 
   backend:
-    build: ../backend
+    # The image CI publishes after the secret scan, the checks and the CVE scan pass.
+    # Pin a release with AURA_TAG=X.Y.Z in .env (also how to roll back). On your Mac,
+    # build from source instead: see compose.build.yaml.
+    image: ghcr.io/yuvalanteby/aura-backend:${AURA_TAG:-latest}
     restart: unless-stopped
     depends_on:
       - mosquitto
     env_file:
       - path: .env
-        required: false
+        required: true # holds MQTT_PASSWORD
     environment:
       PORT: 3000
       DB_PATH: /data/aura.db
+      MQTT_URL: mqtt://mosquitto:1883
+      MQTT_USERNAME: backend
     ports:
       # Localhost only: users reach it through `tailscale serve`, never the LAN (no auth in the app).
       # The ESP doesn't use it; it only talks to Mosquitto.
