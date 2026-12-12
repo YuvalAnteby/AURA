@@ -39,8 +39,9 @@ bool takeJob(proto::Command& out);
 bool reserveJob();
 
 /**
- * Releases the job slot. Side effect: queues `reply` for `aura/<node>/evt`; it is
- * dropped if the broker is not connected when the network task gets to it, because
+ * Releases the job slot. Side effect: queues `reply` for `aura/<node>/evt`. It is
+ * published only if the MQTT session that is live now is still live when the network
+ * task gets to it; otherwise it is dropped, never sent late on a new session, because
  * the backend has already given up on the command (no reply = failed).
  *
  * @param reply the result reply; "" publishes nothing.

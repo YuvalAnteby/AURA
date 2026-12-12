@@ -29,7 +29,11 @@ PubSubClient* client = nullptr;     // owned by networkTask
 std::atomic<bool> jobReserved{false};
 std::mutex handoff;                  // guards pending and outbox
 std::optional<proto::Command> pending;
-std::vector<std::string> outbox;
+// Each reply carries the session that was live when its job finished.
+std::vector<std::pair<uint32_t, std::string>> outbox;
+// 0 while disconnected; every successful connect gets a new number.
+std::atomic<uint32_t> liveSession{0};
+uint32_t sessionCount = 0;           // network task only
 
 /**
  * Publishes a reply on the event topic at QoS 0, not retained. Network task only:
@@ -69,16 +73,25 @@ void commandReceived(char*, uint8_t* payload, unsigned int length) {
 }
 
 /**
- * Publishes the replies of finished jobs. Network task only. Replies are dropped
- * while the broker is disconnected: they are never sent late after a reconnect.
+ * Publishes the replies of finished jobs. Network task only. A reply is published
+ * only in the session that was live when its job finished; one from before or during
+ * a reconnect is dropped, never sent late, because the backend has already given up
+ * on that command.
  */
 void flushReplies() {
-    std::vector<std::string> replies;
+    std::vector<std::pair<uint32_t, std::string>> replies;
     {
         std::lock_guard<std::mutex> lock(handoff);
         replies.swap(outbox);
     }
-    for (const std::string& reply : replies) publishReply(reply);
+    for (const auto& [session, reply] : replies) {
+        if (session != 0 && session == liveSession) {
+            publishReply(reply);
+        } else {
+            Serial.printf("Reply dropped (connection lost since the job ended): %s\n",
+                          reply.c_str());
+        }
+    }
 }
 
 /**
@@ -115,6 +128,7 @@ void networkTask(void*) {
     uint32_t wifiWait = 0, mqttWait = 0;
     for (;;) {
         uint32_t now = millis();
+        if (!mqtt.connected()) liveSession = 0;
         if (WiFi.status() != WL_CONNECTED) {
             socket.stop();
             mqttWait = 0;
@@ -137,6 +151,7 @@ void networkTask(void*) {
                 if (mqtt.connect(node, node, AURA_NODE_PASSWORD, statusTopic, 0, true,
                                  "offline", true) && mqtt.subscribe(commandTopic, 0) &&
                     mqtt.publish(statusTopic, "online", true)) {
+                    liveSession = ++sessionCount;
                     Serial.printf("%s online\n", node);
                     mqttRetry = 1000;
                     mqttWait = 0;
@@ -195,7 +210,7 @@ bool reserveJob() {
 void finishJob(const std::string& reply) {
     if (!reply.empty()) {
         std::lock_guard<std::mutex> lock(handoff);
-        outbox.push_back(reply);
+        outbox.emplace_back(liveSession.load(), reply);
     }
     jobReserved = false;
 }
