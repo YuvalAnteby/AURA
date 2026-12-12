@@ -1,8 +1,18 @@
+#include "net/Mqtt.h"
+
 #include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <optional>
+#include <utility>
+#include <vector>
+
 #include <Arduino.h>
-#include <WiFi.h>
 #include <PubSubClient.h>
+#include <WiFi.h>
 #include <esp_mac.h>
+
+#include "ir/IrTransmitter.h"
 
 #if __has_include("config/secrets.h")
 #include "config/secrets.h"
@@ -10,22 +20,81 @@
 #include "config/secrets.example.h"
 #endif
 
+namespace net {
 namespace {
-char node[11], statusTopic[32], commandTopic[32];
 
-void commandReceived(char*, uint8_t*, unsigned int length) {
-    Serial.printf("MQTT command received (%u bytes)\n", length);
+char node[11], statusTopic[32], commandTopic[32], eventTopic[32];
+
+PubSubClient* client = nullptr;     // owned by networkTask
+std::atomic<bool> jobReserved{false};
+std::mutex handoff;                  // guards pending and outbox
+std::optional<proto::Command> pending;
+std::vector<std::string> outbox;
+
+/**
+ * Publishes a reply on the event topic at QoS 0, not retained. Network task only:
+ * PubSubClient is not thread-safe.
+ *
+ * @param reply the JSON reply.
+ */
+void publishReply(const std::string& reply) {
+    Serial.printf("Reply: %s\n", reply.c_str());
+    if (!client->publish(eventTopic, reply.c_str(), false)) {
+        Serial.println("Reply not published (broker disconnected)");
+    }
 }
 
-// PubSubClient connect and socket reads are synchronous. Keep them off the IR loop.
+/**
+ * Handles a message on the command topic. Runs in the network task, inside
+ * PubSubClient::loop(). Side effects: publishes `invalid` or `busy` at once, or
+ * reserves the job slot and hands the command to the IR loop.
+ *
+ * @param payload the message; it lives in PubSubClient's buffer, which the reply
+ *                reuses, so it is parsed completely before anything is published.
+ * @param length  payload size in bytes.
+ */
+void commandReceived(char*, uint8_t* payload, unsigned int length) {
+    proto::Command command;
+    const char* reason = proto::parseCommand(reinterpret_cast<const char*>(payload), length,
+                                             command, IrTransmitter::knownProtocol);
+    if (reason) {
+        publishReply(proto::resultReply(command.id, "invalid", reason));
+    } else if (!reserveJob()) {
+        publishReply(proto::resultReply(command.id, "busy"));
+    } else {
+        Serial.printf("Command %s accepted\n", command.id.c_str());
+        std::lock_guard<std::mutex> lock(handoff);
+        pending = std::move(command);
+    }
+}
+
+/**
+ * Publishes the replies of finished jobs. Network task only. Replies are dropped
+ * while the broker is disconnected: they are never sent late after a reconnect.
+ */
+void flushReplies() {
+    std::vector<std::string> replies;
+    {
+        std::lock_guard<std::mutex> lock(handoff);
+        replies.swap(outbox);
+    }
+    for (const std::string& reply : replies) publishReply(reply);
+}
+
+/**
+ * Keeps Wi-Fi and MQTT connected with backoff, services the client and publishes
+ * job results. Never returns. PubSubClient connect and socket reads are synchronous,
+ * so they run here, off the IR loop.
+ */
 void networkTask(void*) {
     WiFiClient socket;
     PubSubClient mqtt(socket);
+    client = &mqtt;
     mqtt.setServer(AURA_BROKER_HOST, 1883);
     mqtt.setCallback(commandReceived);
     mqtt.setKeepAlive(12);
     mqtt.setSocketTimeout(2);
-    if (!mqtt.setBufferSize(8192)) {
+    if (!mqtt.setBufferSize(proto::MAX_MESSAGE_BYTES)) {
         Serial.println("Failed to allocate MQTT buffer");
         vTaskDelete(nullptr);
         return;
@@ -80,12 +149,15 @@ void networkTask(void*) {
                 mqttStarted = millis();
             }
         }
+        flushReplies();
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
-}
 
-void startPresence() {
+}  // namespace
+
+/** See Mqtt.h. */
+void start() {
     uint8_t mac[6];
     if (esp_efuse_mac_get_default(mac) != ESP_OK) {
         Serial.println("Cannot read factory MAC");
@@ -95,7 +167,37 @@ void startPresence() {
     Serial.printf("Node ID: %s\n", node);
     snprintf(statusTopic, sizeof(statusTopic), "aura/%s/status", node);
     snprintf(commandTopic, sizeof(commandTopic), "aura/%s/cmd", node);
-    if (xTaskCreate(networkTask, "presence", 6144, nullptr, 1, nullptr) != pdPASS) {
-        Serial.println("Cannot start presence task");
+    snprintf(eventTopic, sizeof(eventTopic), "aura/%s/evt", node);
+    // Core 0, next to the Wi-Fi stack: the IR carrier is bit-banged by loop() on core 1,
+    // and a task time-sliced onto that core would stretch the carrier mid-frame.
+    // The stack has room for JSON parsing in commandReceived.
+    if (xTaskCreatePinnedToCore(networkTask, "mqtt", 8192, nullptr, 1, nullptr, 0) != pdPASS) {
+        Serial.println("Cannot start network task");
     }
 }
+
+/** See Mqtt.h. */
+bool takeJob(proto::Command& out) {
+    std::lock_guard<std::mutex> lock(handoff);
+    if (!pending) return false;
+    out = std::move(*pending);
+    pending.reset();
+    return true;
+}
+
+/** See Mqtt.h. Atomic, so two sources cannot both win the slot. */
+bool reserveJob() {
+    bool expected = false;
+    return jobReserved.compare_exchange_strong(expected, true);
+}
+
+/** See Mqtt.h. The reply is queued before the slot opens, so results stay in order. */
+void finishJob(const std::string& reply) {
+    if (!reply.empty()) {
+        std::lock_guard<std::mutex> lock(handoff);
+        outbox.push_back(reply);
+    }
+    jobReserved = false;
+}
+
+}  // namespace net

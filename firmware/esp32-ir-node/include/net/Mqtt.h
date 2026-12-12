@@ -1,0 +1,50 @@
+#pragma once
+
+/**
+ * Wi-Fi and MQTT for this node: presence on `aura/<node>/status`, commands from
+ * `aura/<node>/cmd` and results on `aura/<node>/evt`.
+ *
+ * The connection runs in its own task. Commands are validated there, answered with
+ * `invalid` or `busy` at once, and otherwise handed to the IR loop through takeJob().
+ * Only one job is reserved at a time, across every source of commands.
+ */
+
+#include <string>
+
+#include "proto/Messages.h"
+
+namespace net {
+
+/**
+ * Derives the node ID from the factory MAC, prints it, and starts the network task.
+ * Side effects: starts Wi-Fi and the connection task. Logs and returns without
+ * starting anything if the MAC cannot be read or the task cannot be created.
+ */
+void start();
+
+/**
+ * Takes the command accepted from MQTT, if any. Called from the IR loop.
+ *
+ * @param out the command; untouched when there is none.
+ * @return whether a command was waiting. Its job stays reserved until finishJob().
+ */
+bool takeJob(proto::Command& out);
+
+/**
+ * Reserves the single job slot for work that does not come from MQTT. While it is
+ * held, MQTT commands are answered with `busy`.
+ *
+ * @return false if a job is already running or waiting.
+ */
+bool reserveJob();
+
+/**
+ * Releases the job slot. Side effect: queues `reply` for `aura/<node>/evt`; it is
+ * dropped if the broker is not connected when the network task gets to it, because
+ * the backend has already given up on the command (no reply = failed).
+ *
+ * @param reply the result reply; "" publishes nothing.
+ */
+void finishJob(const std::string& reply);
+
+}  // namespace net
