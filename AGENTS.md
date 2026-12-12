@@ -28,3 +28,7 @@ Review the [AURA wiki](https://github.com/YuvalAnteby/AURA/wiki) when changing d
 - Update [API](https://github.com/YuvalAnteby/AURA/wiki/API) for changes to endpoints, payloads, validation, errors or client setup. Coordinate changes to the approved contract with the frontend team.
 - Update [CICD](https://github.com/YuvalAnteby/AURA/wiki/CICD) for changes to checks, Git flow, branch rules, releases, deployment or local verification.
 - Keep these guides in the wiki. If wiki access is unavailable, report the pending update and provide the proposed text. Never publish credentials or device secrets.
+
+## General Rules
+
+- Always include a comment block for functions, classes, interfaces and types. Use JSDoc style for TypeScript and Doxygen style for C++, including parameter and return types. Include a description of the function's purpose, any side effects, and any exceptions that may be thrown.
