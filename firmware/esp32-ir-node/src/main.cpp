@@ -1,8 +1,10 @@
 #include <Arduino.h>
-#include <IRsend.h>
 
 #include "config/Pins.h"
 #include "ir/IrReceiver.h"
+#include "ir/IrTransmitter.h"
+#include "job/JobRunner.h"
+#include "net/Mqtt.h"
 
 // Edifier mute, as captured by the VS1838B receiver.
 constexpr uint64_t EDIFIER_MUTE = 0x8E700FF;
@@ -10,54 +12,103 @@ constexpr uint64_t EDIFIER_MUTE = 0x8E700FF;
 // Mute is a TOGGLE on the speaker: send it exactly once per request.
 // (Sending it repeatedly from loop() mutes/unmutes the speaker over and over.)
 constexpr gpio_num_t TRIGGER_BUTTON = GPIO_NUM_0;  // BOOT button on the DevKitC
-constexpr uint32_t DEBOUNCE_MS = 300;
+constexpr uint32_t DEBOUNCE_MS = 50;  // the reading must hold this long to count
 
-IRsend irSender(Pins::IR_TRANSMITTER);
+IrTransmitter irTransmitter(Pins::IR_TRANSMITTER);
 // Loopback self-test: the receiver sits next to the LED, so every send should
 // also be printed as "Protocol: NEC ... Value: 0x8E700FF". If it is not, the
 // LED is not emitting (wiring, polarity, or wrong pin).
 IrReceiver irReceiver(Pins::IR_RECEIVER);
 
+/**
+ * JobRunner's transmit callback. Side effect: emits IR.
+ *
+ * @param signal the signal to send.
+ * @return false if the IR library cannot send it.
+ */
+bool transmit(const proto::Signal& signal) {
+    return irTransmitter.send(signal);
+}
+
+/**
+ * JobRunner's clock.
+ *
+ * @return milliseconds since boot.
+ */
+uint32_t nowMs() {
+    return millis();
+}
+
+job::JobRunner runner(transmit, nowMs);
+
+/**
+ * Sends Edifier mute once, unless an MQTT job holds the IR slot. Side effect: emits IR.
+ */
 void sendMute() {
-    irSender.sendNEC(EDIFIER_MUTE, kNECBits);
+    if (!net::reserveJob()) {
+        Serial.println("IR busy, mute ignored.");
+        return;
+    }
+    proto::Signal mute;
+    mute.protocol = "NEC";
+    mute.value = EDIFIER_MUTE;
+    mute.bits = kNECBits;
+    irTransmitter.send(mute);
+    net::finishJob("");
     Serial.println("Mute command sent.");
 }
 
-void startPresence();
+/**
+ * Reports each BOOT press once, without blocking: a press counts after the pin has
+ * read LOW for DEBOUNCE_MS, and the next one only after a debounced release.
+ *
+ * @return true on the loop pass where a new press is confirmed.
+ */
+bool buttonPressed() {
+    static bool lastDown = false, reported = false;
+    static uint32_t lastChange = 0;
+    bool down = digitalRead(TRIGGER_BUTTON) == LOW;
+    if (down != lastDown) {
+        lastDown = down;
+        lastChange = millis();
+        return false;
+    }
+    if (millis() - lastChange < DEBOUNCE_MS) return false;
+    if (!down) {
+        reported = false;
+        return false;
+    }
+    if (reported) return false;
+    reported = true;
+    return true;
+}
 
+/** Arduino entry point: starts the network task, then sets up IR. */
 void setup() {
     Serial.begin(115200);
     delay(1000);
-    startPresence();
+    net::start();
 
     Serial.println();
-    Serial.println("AURA - NEC replay test");
+    Serial.println("AURA - IR node");
     Serial.printf("IR transmitter on GPIO%d, receiver on GPIO%d\n",
                   (int)Pins::IR_TRANSMITTER, (int)Pins::IR_RECEIVER);
     Serial.println("Press BOOT or send 'm' to toggle mute.");
 
-    irSender.begin();
-    // The 38 kHz carrier is bit-banged with digitalWrite + delayMicroseconds.
-    // On newer Arduino-ESP32 cores those calls are slower than the library's
-    // hard-coded -5 us correction assumes, so the carrier drifts to ~34 kHz and
-    // receivers (the speaker and the VS1838B) ignore it. Measure the real
-    // overhead on this board and correct for it.
-    int8_t offset = irSender.calibrate();
+    int8_t offset = irTransmitter.begin();
     Serial.printf("IR carrier calibrated: period offset %d us\n", offset);
-    // Max GPIO drive (~40 mA) for more IR range from the directly driven LED.
-    gpio_set_drive_capability(Pins::IR_TRANSMITTER, GPIO_DRIVE_CAP_3);
 
     pinMode(TRIGGER_BUTTON, INPUT_PULLUP);
     irReceiver.begin();
 }
 
+/**
+ * Arduino main loop on core 1: runs MQTT jobs a step at a time, the mute demo and the
+ * loopback receiver. Never blocks, not for a delay step nor while BOOT is held, so a
+ * running job keeps its timing.
+ */
 void loop() {
-    static uint32_t lastTrigger = 0;
-
-    bool requested = false;
-    if (digitalRead(TRIGGER_BUTTON) == LOW && millis() - lastTrigger > DEBOUNCE_MS) {
-        requested = true;
-    }
+    bool requested = buttonPressed();
     while (Serial.available()) {
         char c = Serial.read();
         if (c == 'm' || c == 'M') {
@@ -65,14 +116,12 @@ void loop() {
         }
     }
 
-    if (requested) {
-        lastTrigger = millis();
-        sendMute();
-        // Wait for button release so holding it does not re-toggle.
-        while (digitalRead(TRIGGER_BUTTON) == LOW) {
-            delay(10);
-        }
-    }
+    if (requested) sendMute();
+
+    proto::Command command;
+    if (!runner.active() && net::takeJob(command)) runner.start(std::move(command));
+    std::string reply = runner.poll();
+    if (!reply.empty()) net::finishJob(reply);
 
     irReceiver.update();
 }

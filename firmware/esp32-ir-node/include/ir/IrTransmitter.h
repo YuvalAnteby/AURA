@@ -1,0 +1,45 @@
+#pragma once
+
+#include <Arduino.h>
+#include <IRsend.h>
+
+#include "proto/Messages.h"
+
+/** Sends proto::Signal values through IRremoteESP8266 on one GPIO. */
+class IrTransmitter {
+public:
+    /** @param pin the GPIO driving the IR LED. */
+    explicit IrTransmitter(gpio_num_t pin);
+
+    /**
+     * Prepares the LED pin. Side effects: calibrates the carrier for this board's
+     * timing overhead and sets the pin to maximum drive strength.
+     *
+     * @return the measured carrier period offset in microseconds.
+     */
+    int8_t begin();
+
+    /**
+     * Sends one signal. Blocks while the frame is emitted (up to about a second for
+     * long AC frames). Side effect: emits IR.
+     *
+     * @param signal a signal accepted by knownProtocol (via proto::parseCommand).
+     * @return false if the library has no sender for the protocol in that kind.
+     */
+    bool send(const proto::Signal& signal);
+
+    /**
+     * Tells proto::parseCommand which protocols this library can send, so an
+     * unsupported one is rejected before any step of a sequence emits IR.
+     *
+     * @param protocol an IRremoteESP8266 protocol name, any letter case. Numeric
+     *                 protocol ids are not accepted.
+     * @param state    true for a state frame, false for a code.
+     * @return whether the protocol can be sent in that form.
+     */
+    static bool knownProtocol(const char* protocol, bool state);
+
+private:
+    gpio_num_t pin_;
+    IRsend sender_;
+};
