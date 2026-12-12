@@ -135,6 +135,28 @@ void test_rejects_malformed_json() {
     ASSERT_REJECTS("malformed_json", "42");
 }
 
+void test_rejects_trailing_data() {
+    ASSERT_REJECTS("malformed_json", R"({"id":"a1","type":"learn","timeout_ms":1000}garbage)");
+    ASSERT_REJECTS("malformed_json", R"({"id":"a1","type":"learn","timeout_ms":1000}{"id":"a2"})");
+    ASSERT_REJECTS("malformed_json", R"({"id":"a1","type":"learn","timeout_ms":1000} x)");
+    TEST_ASSERT_NULL(parse(std::string(R"({"id":"a1","type":"learn","timeout_ms":1000})") + " \r\n\t"));
+    // Only `length` bytes count: what follows in memory is not part of the message.
+    const char* buffer = R"({"id":"a1","type":"learn","timeout_ms":1000}garbage)";
+    Command c;
+    TEST_ASSERT_NULL(parseCommand(buffer, strchr(buffer, 'g') - buffer, c));
+}
+
+// "\u0000" decodes to a NUL that would silently truncate the string.
+void test_rejects_embedded_nul_in_strings() {
+    ASSERT_REJECTS("bad_id", R"({"id":"a\u0000b","type":"learn","timeout_ms":1000})");
+    ASSERT_REJECTS("unknown_type", R"({"id":"a1","type":"learn\u0000x","timeout_ms":1000})");
+    ASSERT_REJECTS("bad_signal", irOf(R"({"kind":"raw\u0000","freq_khz":38,"timings":[1]})"));
+    ASSERT_REJECTS("unknown_protocol",
+                   irOf(R"({"kind":"code","protocol":"NEC\u0000X","value":"0x1","bits":32})"));
+    ASSERT_REJECTS("bad_hex",
+                   irOf(R"({"kind":"code","protocol":"NEC","value":"0x1\u00002","bits":32})"));
+}
+
 void test_rejects_bad_id() {
     ASSERT_REJECTS("bad_id", R"({"type":"learn","timeout_ms":1000})");
     ASSERT_REJECTS("bad_id", R"({"id":"","type":"learn","timeout_ms":1000})");
@@ -294,6 +316,8 @@ int main() {
     RUN_TEST(test_limits_reject_one_past);
     RUN_TEST(test_rejects_oversized_message);
     RUN_TEST(test_rejects_malformed_json);
+    RUN_TEST(test_rejects_trailing_data);
+    RUN_TEST(test_rejects_embedded_nul_in_strings);
     RUN_TEST(test_rejects_bad_id);
     RUN_TEST(test_rejects_unknown_type);
     RUN_TEST(test_rejects_bad_timeout);

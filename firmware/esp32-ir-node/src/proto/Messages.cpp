@@ -1,6 +1,7 @@
 #include "proto/Messages.h"
 
 #include <ArduinoJson.h>
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 
@@ -14,10 +15,29 @@ int hexDigit(char c) {
     return -1;
 }
 
+// Reads a buffer for ArduinoJson and remembers where parsing stopped, so trailing
+// bytes after the object can be rejected.
+struct BufferReader {
+    const char* p;
+    const char* end;
+    int read() { return p < end ? static_cast<unsigned char>(*p++) : -1; }
+    size_t readBytes(char* out, size_t n) {
+        size_t count = std::min(n, static_cast<size_t>(end - p));
+        memcpy(out, p, count);
+        p += count;
+        return count;
+    }
+};
+
+// A string without embedded NULs (a JSON "\u0000" would truncate it), otherwise "".
+const char* text(JsonVariantConst v) {
+    JsonString s = v.as<JsonString>();
+    return s.c_str() && strlen(s.c_str()) == s.size() ? s.c_str() : "";
+}
+
 // "0x" followed by hex digits only; returns the digits or nullptr.
 const char* hexDigits(JsonVariantConst v) {
-    if (!v.is<const char*>()) return nullptr;
-    const char* s = v.as<const char*>();
+    const char* s = text(v);
     if (s[0] != '0' || (s[1] != 'x' && s[1] != 'X') || !s[2]) {
         return nullptr;
     }
@@ -63,7 +83,7 @@ bool readUint(JsonVariantConst v, T min, T max, T& out) {
 
 const char* parseSignal(JsonVariantConst ir, Signal& s, ProtocolCheck knownProtocol) {
     if (!ir.is<JsonObjectConst>()) return "bad_signal";
-    const char* kind = ir["kind"] | "";
+    const char* kind = text(ir["kind"]);
     if (!strcmp(kind, "raw")) {
         s.kind = SignalKind::Raw;
         if (!readUint<uint16_t>(ir["freq_khz"], MIN_FREQ_KHZ, MAX_FREQ_KHZ, s.freqKhz)) {
@@ -85,7 +105,7 @@ const char* parseSignal(JsonVariantConst ir, Signal& s, ProtocolCheck knownProto
     bool state = !strcmp(kind, "state");
     if (!state && strcmp(kind, "code")) return "bad_signal";
     s.kind = state ? SignalKind::State : SignalKind::Code;
-    const char* protocol = ir["protocol"] | "";
+    const char* protocol = text(ir["protocol"]);
     if (!validProtocolName(protocol) || (knownProtocol && !knownProtocol(protocol, state))) {
         return "unknown_protocol";
     }
@@ -128,15 +148,17 @@ const char* parseCommand(const char* json, size_t length, Command& out,
     out = Command();
     if (length > MAX_MESSAGE_BYTES) return "too_large";
     JsonDocument doc;
-    if (deserializeJson(doc, json, length) || !doc.is<JsonObjectConst>()) {
-        return "malformed_json";
+    BufferReader reader{json, json + length};
+    if (deserializeJson(doc, reader) || !doc.is<JsonObjectConst>()) return "malformed_json";
+    for (; reader.p < reader.end; ++reader.p) {
+        if (!isspace(static_cast<unsigned char>(*reader.p))) return "malformed_json";
     }
 
-    const char* id = doc["id"] | "";
+    const char* id = text(doc["id"]);
     if (!*id || strlen(id) > MAX_ID_LENGTH) return "bad_id";
     out.id = id;
 
-    const char* type = doc["type"] | "";
+    const char* type = text(doc["type"]);
     if (!strcmp(type, "learn")) {
         out.type = CommandType::Learn;
         return readUint<uint32_t>(doc["timeout_ms"], 1, MAX_LEARN_MS, out.timeoutMs)
