@@ -12,7 +12,7 @@ constexpr uint64_t EDIFIER_MUTE = 0x8E700FF;
 // Mute is a TOGGLE on the speaker: send it exactly once per request.
 // (Sending it repeatedly from loop() mutes/unmutes the speaker over and over.)
 constexpr gpio_num_t TRIGGER_BUTTON = GPIO_NUM_0;  // BOOT button on the DevKitC
-constexpr uint32_t DEBOUNCE_MS = 300;
+constexpr uint32_t DEBOUNCE_MS = 50;  // the reading must hold this long to count
 
 IrTransmitter irTransmitter(Pins::IR_TRANSMITTER);
 // Loopback self-test: the receiver sits next to the LED, so every send should
@@ -58,6 +58,31 @@ void sendMute() {
     Serial.println("Mute command sent.");
 }
 
+/**
+ * Reports each BOOT press once, without blocking: a press counts after the pin has
+ * read LOW for DEBOUNCE_MS, and the next one only after a debounced release.
+ *
+ * @return true on the loop pass where a new press is confirmed.
+ */
+bool buttonPressed() {
+    static bool lastDown = false, reported = false;
+    static uint32_t lastChange = 0;
+    bool down = digitalRead(TRIGGER_BUTTON) == LOW;
+    if (down != lastDown) {
+        lastDown = down;
+        lastChange = millis();
+        return false;
+    }
+    if (millis() - lastChange < DEBOUNCE_MS) return false;
+    if (!down) {
+        reported = false;
+        return false;
+    }
+    if (reported) return false;
+    reported = true;
+    return true;
+}
+
 /** Arduino entry point: starts the network task, then sets up IR. */
 void setup() {
     Serial.begin(115200);
@@ -79,15 +104,11 @@ void setup() {
 
 /**
  * Arduino main loop on core 1: runs MQTT jobs a step at a time, the mute demo and the
- * loopback receiver. Never blocks for a delay step, so it keeps polling all three.
+ * loopback receiver. Never blocks, not for a delay step nor while BOOT is held, so a
+ * running job keeps its timing.
  */
 void loop() {
-    static uint32_t lastTrigger = 0;
-
-    bool requested = false;
-    if (digitalRead(TRIGGER_BUTTON) == LOW && millis() - lastTrigger > DEBOUNCE_MS) {
-        requested = true;
-    }
+    bool requested = buttonPressed();
     while (Serial.available()) {
         char c = Serial.read();
         if (c == 'm' || c == 'M') {
@@ -95,14 +116,7 @@ void loop() {
         }
     }
 
-    if (requested) {
-        lastTrigger = millis();
-        sendMute();
-        // Wait for button release so holding it does not re-toggle.
-        while (digitalRead(TRIGGER_BUTTON) == LOW) {
-            delay(10);
-        }
-    }
+    if (requested) sendMute();
 
     proto::Command command;
     if (!runner.active() && net::takeJob(command)) runner.start(std::move(command));
