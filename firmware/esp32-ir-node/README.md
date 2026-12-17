@@ -111,6 +111,15 @@ Press the ESP32 firmly into the breadboard: a header pin that is not fully seate
 
 ### IR Receiver
 
+## Using the node
+
+The [ESP node protocol](https://github.com/YuvalAnteby/AURA/wiki/ESP-protocol) wiki page covers:
+- provisioning a board (`secrets.h` and `deploy/scripts/add-node.sh`);
+- the MQTT topics, `send` and `learn` commands, replies, limits and result codes;
+- the USB serial console, which takes the same JSON commands one per line.
+
+The node emits IR only when it receives a command.
+
 ## Development
 
 Framework: Arduino  
