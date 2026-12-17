@@ -1,6 +1,6 @@
 /**
- * Host tests for job::JobRunner: step order, delay timing, failures and the one-job
- * lifecycle, with a fake transmitter and clock. Run with `pio test -e native`.
+ * Host tests for job::JobRunner: step order, delay timing, failures, learning and the
+ * one-job lifecycle, with a fake transmitter, receiver and clock. Run with `pio test -e native`.
  */
 
 #include <unity.h>
@@ -19,6 +19,11 @@ uint32_t sendDuration = 0;     // how far each send advances the clock
 bool sendSucceeds = true;
 std::vector<uint64_t> sent;    // values of the code signals sent
 std::vector<uint32_t> sentAt;  // clock reading when each send began
+// What the fake receiver reports once the clock reaches heardAt.
+job::Heard heard = job::Heard::Nothing;
+uint32_t heardAt = 0;
+int flushes = 0;               // how often the receiver was flushed
+int listens = 0;               // how often the receiver was polled
 
 /**
  * Fake transmit: records the signal and advances the clock like a real frame would.
@@ -31,6 +36,38 @@ bool fakeTransmit(const Signal& signal) {
     sentAt.push_back(now);
     now += sendDuration;
     return sendSucceeds;
+}
+
+/**
+ * Fake listen: reports `heard` (a NEC code for Heard::Signal) from `heardAt` on.
+ *
+ * @param out the captured signal.
+ * @return Heard::Nothing before heardAt, otherwise `heard`.
+ */
+job::Heard fakeListen(Signal& out) {
+    ++listens;
+    if (heard == job::Heard::Nothing || now < heardAt) return job::Heard::Nothing;
+    if (heard == job::Heard::Signal) {
+        out.protocol = "NEC";
+        out.value = 0x8E700FF;
+        out.bits = 32;
+    }
+    return heard;
+}
+
+/** Fake flush: counts calls. */
+void fakeFlush() { ++flushes; }
+
+/**
+ * @param timeoutMs the learn timeout.
+ * @return a learn command with id "b7".
+ */
+Command learnOf(uint32_t timeoutMs) {
+    Command command;
+    command.id = "b7";
+    command.type = CommandType::Learn;
+    command.timeoutMs = timeoutMs;
+    return command;
 }
 
 /** @return the fake clock. */
@@ -95,6 +132,10 @@ void setUp() {
     sendSucceeds = true;
     sent.clear();
     sentAt.clear();
+    heard = job::Heard::Nothing;
+    heardAt = 0;
+    flushes = 0;
+    listens = 0;
 }
 
 /** Unity hook; nothing to clean up. */
@@ -102,7 +143,7 @@ void tearDown() {}
 
 /** A single IR step is sent once and the job ends with a correlated "done". */
 void test_single_step_sends_once_and_replies_done() {
-    job::JobRunner runner(fakeTransmit, fakeClock);
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
     TEST_ASSERT_FALSE(runner.active());
     runner.start(sendOf({ir(0x8E700FF)}));
     TEST_ASSERT_TRUE(runner.active());
@@ -117,7 +158,7 @@ void test_single_step_sends_once_and_replies_done() {
 /** Steps run in order, and a delay is timed from the end of the previous send. */
 void test_delay_is_timed_from_the_end_of_the_previous_send() {
     sendDuration = 70;
-    job::JobRunner runner(fakeTransmit, fakeClock);
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
     runner.start(sendOf({ir(1), pause(3000), ir(2)}));
     TEST_ASSERT_EQUAL_STRING(R"({"id":"a1","result":"done"})", runToEnd(runner).c_str());
     TEST_ASSERT_EQUAL(2, sent.size());
@@ -127,7 +168,7 @@ void test_delay_is_timed_from_the_end_of_the_previous_send() {
 
 /** Nothing is sent while a delay is pending, and each poll returns at once. */
 void test_poll_does_not_block_during_a_delay() {
-    job::JobRunner runner(fakeTransmit, fakeClock);
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
     runner.start(sendOf({pause(10000), ir(1)}));
     TEST_ASSERT_EQUAL_STRING("", runner.poll().c_str());
     now += 9999;
@@ -141,7 +182,7 @@ void test_poll_does_not_block_during_a_delay() {
 
 /** A sequence ending in a delay replies only after the delay. */
 void test_trailing_delay_finishes_after_it_elapses() {
-    job::JobRunner runner(fakeTransmit, fakeClock);
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
     runner.start(sendOf({ir(1), pause(500)}));
     uint32_t started = now;
     runToEnd(runner);
@@ -151,7 +192,7 @@ void test_trailing_delay_finishes_after_it_elapses() {
 /** Delays still work when the millisecond clock wraps around. */
 void test_delay_across_clock_wraparound() {
     now = UINT32_MAX - 100;
-    job::JobRunner runner(fakeTransmit, fakeClock);
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
     runner.start(sendOf({pause(1000), ir(7)}));
     uint32_t started = now;
     TEST_ASSERT_EQUAL_STRING(R"({"id":"a1","result":"done"})", runToEnd(runner).c_str());
@@ -161,7 +202,7 @@ void test_delay_across_clock_wraparound() {
 /** A failed send ends the job with a reason and skips the remaining steps. */
 void test_failed_send_stops_the_sequence() {
     sendSucceeds = false;
-    job::JobRunner runner(fakeTransmit, fakeClock);
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
     runner.start(sendOf({ir(1), pause(10), ir(2)}));
     TEST_ASSERT_EQUAL_STRING(R"({"id":"a1","result":"failed","reason":"send_failed"})",
                              runner.poll().c_str());
@@ -169,22 +210,81 @@ void test_failed_send_stops_the_sequence() {
     TEST_ASSERT_EQUAL(1, sent.size());
 }
 
-/** Learn is not available yet: it fails without sending anything. */
-void test_learn_fails_until_capture_exists() {
-    job::JobRunner runner(fakeTransmit, fakeClock);
-    Command learn;
-    learn.id = "b7";
-    learn.type = CommandType::Learn;
-    learn.timeoutMs = 1000;
-    runner.start(learn);
-    TEST_ASSERT_EQUAL_STRING(R"({"id":"b7","result":"failed","reason":"learn_unsupported"})",
-                             runner.poll().c_str());
+/** Learn flushes the receiver and replies with the first frame heard, unchanged. */
+void test_learn_replies_with_the_first_frame() {
+    heard = job::Heard::Signal;
+    heardAt = now + 2500;
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
+    runner.start(learnOf(15000));
+    TEST_ASSERT_EQUAL(1, flushes);
+    TEST_ASSERT_EQUAL_STRING(
+        R"({"id":"b7","result":"learned","signal":{"kind":"code","protocol":"NEC","value":"0x8E700FF","bits":32}})",
+        runToEnd(runner).c_str());
+    TEST_ASSERT_FALSE(runner.active());
     TEST_ASSERT_EQUAL(0, sent.size());
+}
+
+/** Polling the receiver never blocks: each poll listens once and returns. */
+void test_learn_polls_without_blocking() {
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
+    runner.start(learnOf(1000));
+    TEST_ASSERT_EQUAL_STRING("", runner.poll().c_str());
+    TEST_ASSERT_EQUAL_STRING("", runner.poll().c_str());
+    TEST_ASSERT_EQUAL(2, listens);
+    TEST_ASSERT_TRUE(runner.active());
+}
+
+/** With no frame before timeout_ms, learn replies "timeout" exactly at the deadline. */
+void test_learn_times_out() {
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
+    runner.start(learnOf(1000));
+    uint32_t started = now;
+    TEST_ASSERT_EQUAL_STRING(R"({"id":"b7","result":"timeout"})", runToEnd(runner).c_str());
+    TEST_ASSERT_EQUAL(1000, now - started);
+}
+
+/** A capture too large for a reply fails the job safely instead of being sent. */
+void test_learn_rejects_oversized_capture() {
+    heard = job::Heard::TooLarge;
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
+    runner.start(learnOf(5000));
+    TEST_ASSERT_EQUAL_STRING(R"({"id":"b7","result":"failed","reason":"capture_too_large"})",
+                             runner.poll().c_str());
+    TEST_ASSERT_FALSE(runner.active());
+}
+
+/** The learn timeout still works when the clock wraps around. */
+void test_learn_timeout_across_clock_wraparound() {
+    now = UINT32_MAX - 100;
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
+    runner.start(learnOf(1000));
+    uint32_t started = now;
+    TEST_ASSERT_EQUAL_STRING(R"({"id":"b7","result":"timeout"})", runToEnd(runner).c_str());
+    TEST_ASSERT_EQUAL(1000, now - started);
+}
+
+/** After a learn times out, the next job runs normally (issue #19). */
+void test_send_works_after_a_learn_timeout() {
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
+    runner.start(learnOf(500));
+    runToEnd(runner);
+    runner.start(sendOf({ir(1)}));
+    TEST_ASSERT_EQUAL_STRING(R"({"id":"a1","result":"done"})", runner.poll().c_str());
+    TEST_ASSERT_EQUAL(1, sent.size());
+}
+
+/** A send job never flushes or polls the receiver. */
+void test_send_does_not_touch_the_receiver() {
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
+    runner.start(sendOf({ir(1), pause(10), ir(2)}));
+    runToEnd(runner);
+    TEST_ASSERT_EQUAL(0, flushes);
+    TEST_ASSERT_EQUAL(0, listens);
 }
 
 /** After a job ends the runner takes the next one, with no delay left over. */
 void test_runner_is_reusable_after_a_job() {
-    job::JobRunner runner(fakeTransmit, fakeClock);
+    job::JobRunner runner(fakeTransmit, fakeClock, fakeListen, fakeFlush);
     runner.start(sendOf({pause(5000), ir(1)}));
     runToEnd(runner);
     Command second = sendOf({ir(2)});
@@ -203,7 +303,13 @@ int main() {
     RUN_TEST(test_trailing_delay_finishes_after_it_elapses);
     RUN_TEST(test_delay_across_clock_wraparound);
     RUN_TEST(test_failed_send_stops_the_sequence);
-    RUN_TEST(test_learn_fails_until_capture_exists);
+    RUN_TEST(test_learn_replies_with_the_first_frame);
+    RUN_TEST(test_learn_polls_without_blocking);
+    RUN_TEST(test_learn_times_out);
+    RUN_TEST(test_learn_rejects_oversized_capture);
+    RUN_TEST(test_learn_timeout_across_clock_wraparound);
+    RUN_TEST(test_send_works_after_a_learn_timeout);
+    RUN_TEST(test_send_does_not_touch_the_receiver);
     RUN_TEST(test_runner_is_reusable_after_a_job);
     return UNITY_END();
 }

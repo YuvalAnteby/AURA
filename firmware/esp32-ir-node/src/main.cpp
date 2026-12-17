@@ -15,19 +15,35 @@ constexpr gpio_num_t TRIGGER_BUTTON = GPIO_NUM_0;  // BOOT button on the DevKitC
 constexpr uint32_t DEBOUNCE_MS = 50;  // the reading must hold this long to count
 
 IrTransmitter irTransmitter(Pins::IR_TRANSMITTER);
-// Loopback self-test: the receiver sits next to the LED, so every send should
-// also be printed as "Protocol: NEC ... Value: 0x8E700FF". If it is not, the
-// LED is not emitting (wiring, polarity, or wrong pin).
 IrReceiver irReceiver(Pins::IR_RECEIVER);
 
 /**
- * JobRunner's transmit callback. Side effect: emits IR.
+ * JobRunner's transmit callback. Side effects: emits IR, with the receiver paused so
+ * the node never captures its own LED.
  *
  * @param signal the signal to send.
  * @return false if the IR library cannot send it.
  */
 bool transmit(const proto::Signal& signal) {
-    return irTransmitter.send(signal);
+    irReceiver.pause();
+    bool sent = irTransmitter.send(signal);
+    irReceiver.resume();
+    return sent;
+}
+
+/**
+ * JobRunner's listen callback.
+ *
+ * @param out the captured signal.
+ * @return what the receiver captured since the last call.
+ */
+job::Heard listen(proto::Signal& out) {
+    return irReceiver.take(out);
+}
+
+/** JobRunner's flush callback: drops frames captured before a learn job. */
+void flushReceiver() {
+    irReceiver.flush();
 }
 
 /**
@@ -39,7 +55,7 @@ uint32_t nowMs() {
     return millis();
 }
 
-job::JobRunner runner(transmit, nowMs);
+job::JobRunner runner(transmit, nowMs, listen, flushReceiver);
 
 /**
  * Sends Edifier mute once, unless an MQTT job holds the IR slot. Side effect: emits IR.
@@ -53,7 +69,7 @@ void sendMute() {
     mute.protocol = "NEC";
     mute.value = EDIFIER_MUTE;
     mute.bits = kNECBits;
-    irTransmitter.send(mute);
+    transmit(mute);
     net::finishJob("");
     Serial.println("Mute command sent.");
 }
@@ -103,8 +119,8 @@ void setup() {
 }
 
 /**
- * Arduino main loop on core 1: runs MQTT jobs a step at a time, the mute demo and the
- * loopback receiver. Never blocks, not for a delay step nor while BOOT is held, so a
+ * Arduino main loop on core 1: runs MQTT jobs (send and learn) a step at a time and
+ * the mute demo. Never blocks, not for a delay step nor while BOOT is held, so a
  * running job keeps its timing.
  */
 void loop() {
@@ -122,6 +138,4 @@ void loop() {
     if (!runner.active() && net::takeJob(command)) runner.start(std::move(command));
     std::string reply = runner.poll();
     if (!reply.empty()) net::finishJob(reply);
-
-    irReceiver.update();
 }
