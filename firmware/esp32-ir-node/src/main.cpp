@@ -149,6 +149,10 @@ bool buttonPressed() {
 
 /** Arduino entry point: starts the network task, then sets up IR. */
 void setup() {
+    // The USB serial driver drops bytes that arrive while its receive queue is full
+    // (256 bytes by default) and USB does not slow the sender down, so a pasted command
+    // lost bytes and merged with the next line. Room for two full-size commands.
+    Serial.setRxBufferSize(2 * proto::MAX_MESSAGE_BYTES);
     Serial.begin(115200);
     delay(1000);
     net::start();
