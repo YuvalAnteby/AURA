@@ -5,6 +5,7 @@
 #include "ir/IrTransmitter.h"
 #include "job/JobRunner.h"
 #include "net/Mqtt.h"
+#include "proto/LineReader.h"
 
 // Edifier mute, as captured by the VS1838B receiver.
 constexpr uint64_t EDIFIER_MUTE = 0x8E700FF;
@@ -56,6 +57,53 @@ uint32_t nowMs() {
 }
 
 job::JobRunner runner(transmit, nowMs, listen, flushReceiver);
+
+proto::LineReader serialLines;
+bool serialJob = false;  // the running job came from serial, so its reply goes there
+
+/**
+ * Prints a reply as one JSON line on serial. One printf call, so lines from the
+ * network task cannot interleave with it.
+ *
+ * @param reply the JSON reply.
+ */
+void printReply(const std::string& reply) {
+    Serial.printf("%s\n", reply.c_str());
+}
+
+/**
+ * Handles one JSON command line from the serial console through the same accept path
+ * as MQTT. Side effects: prints `invalid` or `busy` at once, or starts the job.
+ *
+ * @param line the command, without its line ending.
+ */
+void handleSerialLine(const std::string& line) {
+    proto::Command command;
+    std::string reply;
+    if (!net::acceptCommand(line.data(), line.size(), command, reply)) {
+        printReply(reply);
+        return;
+    }
+    Serial.printf("Serial command %s accepted\n", command.id.c_str());
+    runner.start(std::move(command));
+    serialJob = true;
+}
+
+/** Reads whatever serial bytes have arrived, without blocking, and handles each line. */
+void pollSerial() {
+    while (Serial.available()) {
+        switch (serialLines.feed(static_cast<char>(Serial.read()))) {
+            case proto::LineReader::Event::Line:
+                handleSerialLine(serialLines.line());
+                break;
+            case proto::LineReader::Event::TooLong:
+                printReply(proto::resultReply("", "invalid", "too_large"));
+                break;
+            case proto::LineReader::Event::None:
+                break;
+        }
+    }
+}
 
 /**
  * Sends Edifier mute once, unless an MQTT job holds the IR slot. Side effect: emits IR.
@@ -109,7 +157,7 @@ void setup() {
     Serial.println("AURA - IR node");
     Serial.printf("IR transmitter on GPIO%d, receiver on GPIO%d\n",
                   (int)Pins::IR_TRANSMITTER, (int)Pins::IR_RECEIVER);
-    Serial.println("Press BOOT or send 'm' to toggle mute.");
+    Serial.println("Press BOOT to toggle mute, or send one JSON command per line.");
 
     Serial.println(irTransmitter.begin() ? "IR carrier: hardware PWM ready"
                                          : "IR carrier: PWM attach FAILED, IR disabled");
@@ -119,23 +167,23 @@ void setup() {
 }
 
 /**
- * Arduino main loop on core 1: runs MQTT jobs (send and learn) a step at a time and
- * the mute demo. Never blocks, not for a delay step nor while BOOT is held, so a
+ * Arduino main loop on core 1: runs jobs from MQTT and the serial console (send and
+ * learn) a step at a time, and the mute demo. Never blocks, not for a delay step nor while BOOT is held, so a
  * running job keeps its timing.
  */
 void loop() {
-    bool requested = buttonPressed();
-    while (Serial.available()) {
-        char c = Serial.read();
-        if (c == 'm' || c == 'M') {
-            requested = true;
-        }
-    }
-
-    if (requested) sendMute();
+    if (buttonPressed()) sendMute();
+    pollSerial();
 
     proto::Command command;
     if (!runner.active() && net::takeJob(command)) runner.start(std::move(command));
     std::string reply = runner.poll();
-    if (!reply.empty()) net::finishJob(reply);
+    if (reply.empty()) return;
+    if (serialJob) {
+        printReply(reply);
+        net::finishJob("");
+        serialJob = false;
+    } else {
+        net::finishJob(reply);
+    }
 }
