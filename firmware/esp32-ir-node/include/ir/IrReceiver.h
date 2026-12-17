@@ -18,6 +18,9 @@ public:
      */
     static constexpr uint16_t RAW_FREQ_KHZ = 38;
 
+    /** Silence that ends a frame, in ms: long enough for multi-part AC frames. */
+    static constexpr uint8_t FRAME_GAP_MS = 50;
+
     /** @param pin the GPIO the receiver's output is wired to. */
     explicit IrReceiver(uint16_t pin);
 
@@ -30,14 +33,18 @@ public:
      */
     void pause();
 
-    /** Starts capturing again after pause(), with an empty buffer. */
+    /** Starts capturing again after pause(), with an empty buffer. Frames already in
+     *  progress at this moment are ignored (see take()). */
     void resume();
 
-    /** Discards any frame captured so far and keeps capturing. */
+    /** Discards any frame captured so far and keeps capturing. Frames already in
+     *  progress at this moment are ignored (see take()). */
     void flush();
 
     /**
-     * Takes the next complete frame, if any. Never blocks. NEC repeat frames are skipped.
+     * Takes the next complete frame, if any. Never blocks. NEC repeat frames are skipped,
+     * and so is a frame that began before the last flush() or resume(): the receiver
+     * mismeasures its first pulse, so it is damaged.
      *
      * Decoded protocols the transmitter can send become `code` (or `state` for AC
      * frames). Anything else becomes `raw` timings at RAW_FREQ_KHZ.
@@ -57,6 +64,10 @@ private:
      */
     job::Heard toSignal(proto::Signal& out);
 
+    /** @return the captured frame's total duration in microseconds. */
+    uint32_t frameUs() const;
+
     IRrecv receiver_;
     decode_results results_;
+    uint32_t clearedMs_ = 0;  // when the receiver was last flushed or resumed
 };

@@ -2,13 +2,14 @@
 
 #include <algorithm>
 
+#include "ir/CaptureWindow.h"
 #include "ir/IrTransmitter.h"
 
 /**
- * 1024-entry capture buffer, 50 ms end-of-frame gap (long enough for multi-part AC
- * frames) and a second buffer so a new frame can arrive while one is being decoded.
+ * 1024-entry capture buffer, FRAME_GAP_MS end-of-frame gap and a second buffer so a
+ * new frame can arrive while one is being decoded.
  */
-IrReceiver::IrReceiver(uint16_t pin) : receiver_(pin, 1024, 50, true) {}
+IrReceiver::IrReceiver(uint16_t pin) : receiver_(pin, 1024, FRAME_GAP_MS, true) {}
 
 /** Must run once at boot. */
 void IrReceiver::begin() {
@@ -23,11 +24,13 @@ void IrReceiver::pause() {
 /** Re-attaches the interrupt and timer; capture starts from scratch. */
 void IrReceiver::resume() {
     receiver_.enableIRIn();
+    clearedMs_ = millis();
 }
 
 /** resume() drops the captured frame and restarts capture. */
 void IrReceiver::flush() {
     receiver_.resume();
+    clearedMs_ = millis();
 }
 
 /** Decodes at most one frame per call and always re-arms the receiver. */
@@ -36,11 +39,19 @@ job::Heard IrReceiver::take(proto::Signal& out) {
     job::Heard heard = job::Heard::Nothing;
     if (results_.overflow) {
         heard = job::Heard::TooLarge;
-    } else if (!results_.repeat) {  // NEC repeat frames carry no button
+    } else if (!results_.repeat &&  // NEC repeat frames carry no button
+               ir::startedAfterClear(millis(), FRAME_GAP_MS, frameUs(), clearedMs_)) {
         heard = toSignal(out);
     }
     receiver_.resume();
     return heard;
+}
+
+/** Sums the raw intervals; rawbuf[0] is the silence before the frame, so it is skipped. */
+uint32_t IrReceiver::frameUs() const {
+    uint32_t total = 0;
+    for (uint16_t i = 1; i < results_.rawlen; ++i) total += results_.rawbuf[i] * kRawTick;
+    return total;
 }
 
 /** Prefers the decoded form; falls back to raw when it could not be sent back. */
