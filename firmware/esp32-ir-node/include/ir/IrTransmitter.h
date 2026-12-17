@@ -1,7 +1,8 @@
 #pragma once
 
 #include <Arduino.h>
-#include <IRsend.h>
+
+#include "ir/HwCarrierSend.h"
 
 #include "proto/Messages.h"
 
@@ -12,12 +13,12 @@ public:
     explicit IrTransmitter(gpio_num_t pin);
 
     /**
-     * Prepares the LED pin. Side effects: calibrates the carrier for this board's
-     * timing overhead and sets the pin to maximum drive strength.
+     * Prepares the LED pin. Side effects: attaches the hardware PWM carrier to the pin
+     * (LED off) and sets the pin to maximum drive strength.
      *
-     * @return the measured carrier period offset in microseconds.
+     * @return false if the PWM could not be attached; sends then emit nothing.
      */
-    int8_t begin();
+    bool begin();
 
     /**
      * Sends one signal. Blocks while the frame is emitted (up to about a second for
@@ -40,6 +41,5 @@ public:
     static bool knownProtocol(const char* protocol, bool state);
 
 private:
-    gpio_num_t pin_;
-    IRsend sender_;
+    HwCarrierSend sender_;
 };

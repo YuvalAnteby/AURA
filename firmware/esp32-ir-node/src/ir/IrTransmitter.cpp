@@ -3,20 +3,13 @@
 #include <IRutils.h>
 
 /** Builds the sender; nothing touches the pin until begin(). */
-IrTransmitter::IrTransmitter(gpio_num_t pin) : pin_(pin), sender_(pin) {}
+IrTransmitter::IrTransmitter(gpio_num_t pin) : sender_(pin) {}
 
 /** Must run once at boot, before the first send. */
-int8_t IrTransmitter::begin() {
-    sender_.begin();
-    // The 38 kHz carrier is bit-banged with digitalWrite + delayMicroseconds.
-    // On newer Arduino-ESP32 cores those calls are slower than the library's
-    // hard-coded -5 us correction assumes, so the carrier drifts to ~34 kHz and
-    // receivers (the speaker and the VS1838B) ignore it. Measure the real
-    // overhead on this board and correct for it.
-    int8_t offset = sender_.calibrate();
-    // Max GPIO drive (~40 mA) for more IR range from the directly driven LED.
-    gpio_set_drive_capability(pin_, GPIO_DRIVE_CAP_3);
-    return offset;
+bool IrTransmitter::begin() {
+    // The carrier comes from the LEDC PWM, so there is no software timing to
+    // calibrate any more (#56).
+    return sender_.start();
 }
 
 /** Maps each signal kind to the matching IRsend call. */

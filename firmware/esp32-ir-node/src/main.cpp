@@ -111,8 +111,8 @@ void setup() {
                   (int)Pins::IR_TRANSMITTER, (int)Pins::IR_RECEIVER);
     Serial.println("Press BOOT or send 'm' to toggle mute.");
 
-    int8_t offset = irTransmitter.begin();
-    Serial.printf("IR carrier calibrated: period offset %d us\n", offset);
+    Serial.println(irTransmitter.begin() ? "IR carrier: hardware PWM ready"
+                                         : "IR carrier: PWM attach FAILED, IR disabled");
 
     pinMode(TRIGGER_BUTTON, INPUT_PULLUP);
     irReceiver.begin();
