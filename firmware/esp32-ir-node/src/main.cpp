@@ -89,16 +89,26 @@ void handleSerialLine(const std::string& line) {
     serialJob = true;
 }
 
-/** Reads whatever serial bytes have arrived, without blocking, and handles each line. */
+/**
+ * Most serial bytes read per loop pass. With at most one line handled per pass, this
+ * keeps a stream of serial input from starving the job runner; the 16 KB receive queue
+ * holds what is left for the next pass.
+ */
+constexpr int SERIAL_BYTES_PER_PASS = 1024;
+
+/**
+ * Reads serial bytes that have arrived, without blocking, and handles at most one
+ * complete line. Side effects: may start a job or print a reply.
+ */
 void pollSerial() {
-    while (Serial.available()) {
+    for (int i = 0; i < SERIAL_BYTES_PER_PASS && Serial.available(); ++i) {
         switch (serialLines.feed(static_cast<char>(Serial.read()))) {
             case proto::LineReader::Event::Line:
                 handleSerialLine(serialLines.line());
-                break;
+                return;
             case proto::LineReader::Event::TooLong:
                 printReply(proto::resultReply("", "invalid", "too_large"));
-                break;
+                return;
             case proto::LineReader::Event::None:
                 break;
         }
