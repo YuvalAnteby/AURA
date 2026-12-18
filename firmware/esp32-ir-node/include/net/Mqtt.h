@@ -44,8 +44,8 @@ bool acceptCommand(const char* json, size_t length, proto::Command& out, std::st
 bool takeJob(proto::Command& out);
 
 /**
- * Reserves the single job slot for work that does not come from MQTT. While it is
- * held, MQTT commands are answered with `busy`.
+ * Reserves the single job slot; acceptCommand() calls it for every command. While it
+ * is held, other commands are answered with `busy`.
  *
  * @return false if a job is already running or waiting.
  */
