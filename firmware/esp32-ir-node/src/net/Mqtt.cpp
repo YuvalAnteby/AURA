@@ -59,12 +59,9 @@ void publishReply(const std::string& reply) {
  */
 void commandReceived(char*, uint8_t* payload, unsigned int length) {
     proto::Command command;
-    const char* reason = proto::parseCommand(reinterpret_cast<const char*>(payload), length,
-                                             command, IrTransmitter::knownProtocol);
-    if (reason) {
-        publishReply(proto::resultReply(command.id, "invalid", reason));
-    } else if (!reserveJob()) {
-        publishReply(proto::resultReply(command.id, "busy"));
+    std::string reply;
+    if (!acceptCommand(reinterpret_cast<const char*>(payload), length, command, reply)) {
+        publishReply(reply);
     } else {
         Serial.printf("Command %s accepted\n", command.id.c_str());
         std::lock_guard<std::mutex> lock(handoff);
@@ -197,6 +194,19 @@ bool takeJob(proto::Command& out) {
     if (!pending) return false;
     out = std::move(*pending);
     pending.reset();
+    return true;
+}
+
+/** See Mqtt.h. Validation first, so an invalid command never takes the slot. */
+bool acceptCommand(const char* json, size_t length, proto::Command& out, std::string& reply) {
+    if (const char* reason = proto::parseCommand(json, length, out, IrTransmitter::knownProtocol)) {
+        reply = proto::resultReply(out.id, "invalid", reason);
+        return false;
+    }
+    if (!reserveJob()) {
+        reply = proto::resultReply(out.id, "busy");
+        return false;
+    }
     return true;
 }
 

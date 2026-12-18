@@ -23,6 +23,19 @@ namespace net {
 void start();
 
 /**
+ * Validates a command and reserves the job slot for it: the one accept path shared by
+ * MQTT and the serial console. Side effect: on success the slot stays reserved until
+ * finishJob().
+ *
+ * @param json   the payload; it does not need to be NUL-terminated.
+ * @param length payload size in bytes.
+ * @param out    the parsed command, when accepted.
+ * @param reply  when rejected, the `invalid` (with reason) or `busy` reply to send back.
+ * @return true if accepted, false if rejected.
+ */
+bool acceptCommand(const char* json, size_t length, proto::Command& out, std::string& reply);
+
+/**
  * Takes the command accepted from MQTT, if any. Called from the IR loop.
  *
  * @param out the command; untouched when there is none.
