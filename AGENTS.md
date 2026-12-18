@@ -7,14 +7,7 @@ AURA controls infrared appliances through ESP32-S3 nodes. The NestJS backend run
 Check the current branch and PR base before searching. Stacked branches can contain services that have not reached `dev` or `main` yet.
 
 - `backend/src/` contains the HTTP API, rooms and nodes, MQTT presence, and SQLite persistence and migrations. Look in `backend/test/` for unit and integration coverage.
-- `firmware/esp32-ir-node/` contains the PlatformIO project for the IR node:
-  - `src/net/` holds Wi-Fi, MQTT and the shared command accept path;
-  - `src/job/` runs send and learn jobs;
-  - `src/ir/` holds the transmitter (hardware carrier) and the receiver;
-  - `src/proto/` holds message parsing and serial line framing;
-  - `test/` holds native unit tests.
-  
-  Board credentials go in the gitignored `include/config/secrets.h`.
+- `firmware/esp32-ir-node/` contains the PlatformIO project for the ESP32-S3 IR node. Its own `AGENTS.md` covers the layout and firmware rules.
 - `deploy/` contains production and local Compose configuration, Mosquitto access rules and operational scripts.
 - `.github/workflows/` contains shared PR checks, per-service CI and backend publishing. Release Please configuration lives at the repository root.
 
@@ -37,13 +30,6 @@ Review the [AURA wiki](https://github.com/YuvalAnteby/AURA/wiki) when changing d
 - Update [ESP-protocol](https://github.com/YuvalAnteby/AURA/wiki/ESP-protocol) for changes to MQTT topics, commands, replies, limits, provisioning or the serial console. The backend and firmware must agree on it.
 - Update [Architecture](https://github.com/YuvalAnteby/AURA/wiki/Architecture) for changes to component responsibilities, reliability rules or broker security.
 - Keep these guides in the wiki. If wiki access is unavailable, report the pending update and provide the proposed text. Never publish credentials or device secrets.
-
-## Firmware
-
-- Keep parsing, job and timing logic free of Arduino and IR includes, and cover it with native tests. Hardware wrappers stay thin.
-- Keep `-DTEST` in `platformio.ini`. It makes `IRsend::mark()` virtual, and the hardware carrier depends on that. When bumping IRremoteESP8266, recheck `HwCarrierSend` and the protocol exclusions in `IrTransmitter::knownProtocol`.
-- Never commit `secrets.h` or share built firmware, which contains the credentials.
-- Record board results in the PR: the board ID, what was sent and what the appliance did. For a local broker, run only the `mosquitto` service from `deploy/` and watch as `monitor`. Logging in as `backend` disconnects the backend.
 
 ## General Rules
 
