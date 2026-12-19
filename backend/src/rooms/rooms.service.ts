@@ -22,9 +22,24 @@ export class RoomsService {
     return this.save(this.rooms.merge(room, dto));
   }
 
-  /** Its nodes become unassigned (ON DELETE SET NULL). */
+  /**
+   * Delete only rooms without devices until #25 adds confirmed deletion.
+   * @param {number} id Room whose nodes will be unassigned.
+   * @returns {Promise<void>} Resolves after deletion.
+   * @throws {ConflictException} For populated rooms.
+   * @throws {NotFoundException} For unknown rooms.
+   */
   async remove(id: number): Promise<void> {
-    const { affected } = await this.rooms.delete(id);
+    // Keep the guard in the DELETE so a concurrent insert cannot slip through.
+    const { affected } = await this.rooms
+      .createQueryBuilder()
+      .delete()
+      .where('id = :id', { id })
+      .andWhere('NOT EXISTS (SELECT 1 FROM devices WHERE roomId = :id)')
+      .execute();
+    if (!affected && (await this.rooms.existsBy({ id }))) {
+      throw new ConflictException('Cannot delete a room containing devices');
+    }
     if (!affected) throw new NotFoundException(`Room ${id} not found`);
   }
 

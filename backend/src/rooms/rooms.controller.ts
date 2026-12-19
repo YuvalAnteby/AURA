@@ -54,6 +54,7 @@ export class RoomsController {
   @Delete(':id')
   @HttpCode(204)
   @ApiNoContentResponse({ description: 'Deleted; its nodes become unassigned' })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'Room contains devices' })
   @ApiBadRequestResponse({ type: ErrorResponse, description: 'Non-numeric id' })
   @ApiNotFoundResponse({ type: ErrorResponse })
   remove(@Param('id', ParseIntPipe) id: number) {
