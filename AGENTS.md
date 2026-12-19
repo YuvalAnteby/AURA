@@ -7,11 +7,12 @@ AURA controls infrared appliances through ESP32-S3 nodes. The NestJS backend run
 Check the current branch and PR base before searching. Stacked branches can contain services that have not reached `dev` or `main` yet.
 
 - `backend/src/` contains the HTTP API, rooms and nodes, MQTT presence, and SQLite persistence and migrations. Look in `backend/test/` for unit and integration coverage.
+- `frontend/` contains the bilingual React web client, generated OpenAPI types, Vitest checks and isolated Playwright flows. See `frontend/README.md` for commands.
 - `firmware/esp32-ir-node/` contains the PlatformIO project for the ESP32-S3 IR node. Its own `AGENTS.md` covers the layout and firmware rules.
 - `deploy/` contains production and local Compose configuration, Mosquitto access rules and operational scripts.
 - `.github/workflows/` contains shared PR checks, per-service CI and backend publishing. Release Please configuration lives at the repository root.
 
-The frontend and language layer are still in design. Update this map when a service is added or moved.
+The natural-language command layer is still in design. Update this map when a service is added or moved.
 
 ## Git flow
 

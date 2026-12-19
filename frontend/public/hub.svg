@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="280" viewBox="0 0 520 280" fill="none">
+  <defs>
+    <radialGradient id="halo">
+      <stop stop-color="#57f2cc" stop-opacity=".56"/>
+      <stop offset="1" stop-color="#3ae0cf" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2=".8" y2=".9">
+      <stop stop-color="#5b8185"/><stop offset=".45" stop-color="#29434f"/><stop offset="1" stop-color="#132330"/>
+    </linearGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#3e5962"/><stop offset=".08" stop-color="#1d3440"/><stop offset=".53" stop-color="#142834"/>
+      <stop offset=".63" stop-color="#070f1a"/><stop offset=".95" stop-color="#0b1a26"/><stop offset="1" stop-color="#28444c"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#a7ffeb"/><stop offset=".57" stop-color="#5ba69c"/><stop offset="1" stop-color="#49637a"/>
+    </linearGradient>
+    <filter id="glow" x="-100%" y="-200%" width="300%" height="500%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+    <path id="plate" d="M157 103 247 60Q270 49 293 60L383 103Q405 114 383 125L293 168Q270 179 247 168L157 125Q135 114 157 103Z"/>
+  </defs>
+  <ellipse cx="270" cy="154" rx="250" ry="132" fill="url(#halo)"/>
+  <g stroke="#70efd5" transform="translate(270 155)">
+    <ellipse rx="154" ry="68" opacity=".36"/><ellipse rx="190" ry="87" opacity=".24"/>
+    <ellipse rx="226" ry="106" opacity=".18"/><ellipse rx="266" ry="127" opacity=".12"/>
+    <ellipse rx="314" ry="151" opacity=".08"/>
+  </g>
+  <g fill="#95ffe7">
+    <circle cx="62" cy="113" r="3"/><circle cx="428" cy="203" r="3.5"/><circle cx="377" cy="106" r="2"/>
+    <circle cx="62" cy="113" r="7" filter="url(#glow)"/><circle cx="428" cy="203" r="7" filter="url(#glow)"/>
+  </g>
+  <use href="#plate" y="46" fill="#070e18" opacity=".6" filter="url(#glow)"/>
+  <use href="#plate" y="37" fill="#76ffdb" filter="url(#glow)"/>
+  <use href="#plate" y="34" fill="#3cdebf" stroke="#9affeb" stroke-width="2"/>
+  <path d="M146 114V145Q146 151 157 157L247 200Q270 211 293 200L383 157Q394 151 394 145V114" fill="url(#rim)"/>
+  <use href="#plate" y="4" fill="#0f202a" stroke="#57777e"/>
+  <use href="#plate" fill="url(#lid)" stroke="url(#edge)" stroke-width="1.8"/>
+  <g transform="translate(270 113) scale(1 .56)" stroke="#a0ffe8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-29 17-5-26Q0-35 5-26L29 17M-10 17 0-3 10 17"/>
+  </g>
+  <path d="M192 157l18 8" stroke="#52ffc7" stroke-width="7" filter="url(#glow)"/>
+  <path d="M192 157l18 8" stroke="#a0ffe1" stroke-width="3" stroke-linecap="round"/>
+  <path d="M329 161v10m5-12v10m5-13v10m5-12v10m5-13v10m5-12v10m5-12v10m5-13v10" stroke="#365262" stroke-width="2"/>
+</svg>

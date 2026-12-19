@@ -24,6 +24,7 @@ jobs:
       pull-requests: read
     outputs:
       backend: ${{ steps.paths.outputs.backend }}
+      frontend: ${{ steps.paths.outputs.frontend }}
       firmware: ${{ steps.paths.outputs.firmware }}
       publish: ${{ steps.paths.outputs.publish }}
     steps:
@@ -45,6 +46,13 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'release-please-config.json'
               - '.release-please-manifest.json'
+            frontend:
+              - 'frontend/**'
+              - 'backend/**'
+              - 'deploy/compose*.yaml'
+              - 'deploy/Caddyfile'
+              - '.github/workflows/frontend-ci.yml'
+              - '.github/workflows/ci.yml'
             firmware:
               - 'firmware/**'
               - '.github/workflows/firmware-ci.yml'
@@ -75,6 +83,11 @@ jobs:
     with:
       publish: ${{ github.event_name == 'push' && needs.changes.outputs.publish == 'true' }}
 
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    uses: ./.github/workflows/frontend-ci.yml
+
   firmware:
     needs: changes
     if: needs.changes.outputs.firmware == 'true'
@@ -82,7 +95,7 @@ jobs:
 
   gate:
     name: CI passed
-    needs: [changes, secrets, backend, firmware]
+    needs: [changes, secrets, backend, frontend, firmware]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -103,7 +116,7 @@ jobs:
         run: |
           jq -e '
             .changes.result == "success" and .secrets.result == "success" and
-            all(["backend", "firmware"][] as $job | [ .changes.outputs[$job], .[$job].result ];
+            all(["backend", "frontend", "firmware"][] as $job | [ .changes.outputs[$job], .[$job].result ];
               . == ["true", "success"] or . == ["false", "skipped"])
           ' <<< "$RESULTS"
 

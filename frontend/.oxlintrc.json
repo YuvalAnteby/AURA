@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "unicorn", "oxc", "import", "vitest"],
+  "categories": { "correctness": "error", "suspicious": "warn" },
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "import/no-unassigned-import": "off",
+    "typescript/no-floating-promises": "error",
+    "typescript/await-thenable": "error",
+    "import/no-cycle": "error"
+  },
+  "ignorePatterns": ["dist", "coverage", "test-results", "playwright-report", "src/api/schema.d.ts"]
+}

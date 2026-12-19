@@ -82,6 +82,29 @@ docker compose restart mosquitto              # after a change to mosquitto/acl 
 
 To pin or roll back, set `AURA_TAG=<version>` (e.g. `0.1.0`) in `.env` and run `docker compose pull && docker compose up -d`. Versions are on the GitHub releases page; every tag is on the package page. Before the first release there's no `latest` yet: use `AURA_TAG=main`.
 
+## Optional web client
+
+Download the `aura-frontend` artifact from a trusted, successful CI run matching the
+backend version. Extract it into `deploy/web/` so `web/index.html` exists, or copy the
+contents of a local [frontend build](../frontend/README.md) there. No frontend build
+or npm install is needed on the Pi.
+
+From `deploy/`, after configuring the existing backend and broker:
+
+```bash
+docker compose -f compose.yaml -f compose.frontend.yaml up -d
+curl -f http://127.0.0.1:8080/api/health
+sudo tailscale serve --bg --https=8443 8080
+```
+
+Visit `https://<pi-name>.<tailnet>.ts.net:8443/` from a phone or computer on the tailnet.
+The separate HTTPS port preserves the existing API on 443. Caddy serves the SPA and
+forwards `/api/*` to the backend with the prefix removed. Keep port 8080 on loopback:
+the app has no public authentication. Do not enable Funnel or forward router ports.
+Verify a room detail link can be refreshed directly. To upgrade or roll back, replace
+the static files with a matching artifact and recreate the frontend container with
+`docker compose -f compose.yaml -f compose.frontend.yaml up -d --force-recreate --no-deps frontend`.
+
 ## Pi: checks only the Pi can do
 
 Verify these on the Pi after setup or a deployment change:
