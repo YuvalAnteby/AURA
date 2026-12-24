@@ -136,6 +136,16 @@ it('documents a SequenceJob among the events', () => {
   );
 });
 
+it.each(['400', '404', '409'])(
+  'documents the %s of POST /sequences/run with the body that carries stepIndex',
+  (status) => {
+    const content = Object(spec.paths['/sequences/run']?.post?.responses[status]?.content);
+    expect(content['application/json']?.schema).toEqual({
+      $ref: '#/components/schemas/StepErrorResponse',
+    });
+  },
+);
+
 describe('request schemas', () => {
   it('RunSequenceDto requires 1-32 steps of two shapes', () => {
     expect(schema('RunSequenceDto')?.required).toEqual(['steps']);
