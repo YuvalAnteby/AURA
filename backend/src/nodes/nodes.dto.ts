@@ -15,3 +15,15 @@ export class AssignRoomDto {
   @IsPositive()
   roomId!: number | null;
 }
+
+/** A node's presence, as announced when it goes online or offline. */
+export class NodeStatus {
+  @ApiProperty({ example: 'esp-a1b2c3' })
+  id!: string;
+
+  @ApiProperty()
+  online!: boolean;
+
+  @ApiProperty({ description: 'Time of its last status change' })
+  lastSeenAt!: Date;
+}
