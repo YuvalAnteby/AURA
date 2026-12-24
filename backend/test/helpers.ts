@@ -1,6 +1,6 @@
 import { STATUS_CODES } from 'node:http';
 import { createServer, type Socket } from 'node:net';
-import type { INestApplication } from '@nestjs/common';
+import { HttpException, type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { Aedes } from 'aedes';
 import { connect } from 'mqtt';
@@ -15,7 +15,7 @@ import { MqttService } from '../src/mqtt/mqtt.service.js';
 import { parseReply, type NodeReply } from '../src/mqtt/topics.js';
 import { Node } from '../src/nodes/node.entity.js';
 import type { NodeStatus } from '../src/nodes/nodes.dto.js';
-import type { NodesService } from '../src/nodes/nodes.service.js';
+import { NodesService } from '../src/nodes/nodes.service.js';
 import { setupSwagger } from '../src/swagger.js';
 
 /**
@@ -427,6 +427,100 @@ export class FakePresence implements NodePresence {
 /** A learned signal whose value is easy to spot if it leaks. */
 export const SIGNAL = '{"kind":"code","protocol":"NEC","value":"0xC0FFEE","bits":32}';
 
+/** One captured signal of each kind, each easy to spot if it leaks; all differ from `SIGNAL`. */
+export const SIGNALS = {
+  code: { kind: 'code', protocol: 'SAMSUNG', value: '0xE0E040BF', bits: 32 },
+  state: { kind: 'state', protocol: 'MITSUBISHI_AC', state: '0x23CB2601000058' },
+  raw: { kind: 'raw', freq_khz: 38, timings: [48_271, 51_973, 62_819, 39_157] },
+} as const;
+
+/**
+ * Waits until a node has received a number of commands.
+ *
+ * @param esp The node.
+ * @param count How many.
+ * @returns Resolves once it has.
+ * @throws If it has not within 5 s.
+ */
+export function commandsReach(esp: SimulatedEsp, count: number): Promise<void> {
+  return vi.waitFor(() => expect(esp.commands).toHaveLength(count), { timeout: 5000 });
+}
+
+/**
+ * Waits until the backend sees a node online or offline.
+ *
+ * @param app The app.
+ * @param nodeId Node ID.
+ * @param online Expected state.
+ * @returns Resolves once it does.
+ * @throws If it does not within 5 s.
+ */
+export function waitForNode(app: INestApplication, nodeId: string, online: boolean): Promise<void> {
+  return vi.waitFor(() => expect(app.get(NodesService).isOnline(nodeId)).toBe(online), {
+    timeout: 5000,
+  });
+}
+
+/**
+ * Waits until `GET /jobs/:id` matches.
+ *
+ * @param app The listening app.
+ * @param id Job ID.
+ * @param expected Fields the body must have.
+ * @returns Resolves once it does.
+ * @throws If it does not within 5 s.
+ */
+export function waitForJob(
+  app: INestApplication,
+  id: string,
+  expected: Record<string, unknown>,
+): Promise<void> {
+  return vi.waitFor(
+    async () => expect((await apiRequest(app, 'GET', `/jobs/${id}`)).body).toMatchObject(expected),
+    { timeout: 5000 },
+  );
+}
+
+/** A broker, a connected app and an online node with one remote. */
+export interface SimulatedRemote {
+  broker: Awaited<ReturnType<typeof startBroker>>;
+  /** The running app; a test that restarts it puts the new one here, so that it gets closed. */
+  app: INestApplication;
+  /** The node `esp-a1b2c3`, assigned to room 1. */
+  esp: SimulatedEsp;
+}
+
+/**
+ * Starts a broker, the app and a node, then creates through the API: room 1, TV 1 on the node, and
+ * its unlearned button 1 "Power".
+ *
+ * @param cleanups Gets what closes everything again; the caller runs them in reverse order.
+ * @param overrides Settings of the app to replace.
+ * @returns What was started.
+ * @throws If something does not start, or a request is refused.
+ */
+export async function startRemote(
+  cleanups: (() => unknown)[],
+  overrides: Partial<AppConfig> = {},
+): Promise<SimulatedRemote> {
+  const broker = await startBroker();
+  cleanups.push(() => broker.close());
+  const app = await startConnectedApp(broker.url, overrides);
+  let remote: SimulatedRemote | undefined;
+  cleanups.push(() => (remote?.app ?? app).close());
+  const esp = await startEsp(broker.url);
+  cleanups.push(() => esp.end());
+  remote = { broker, app, esp };
+  const { nodeId } = esp;
+  await waitForNode(app, nodeId, true);
+  await createRooms(app, 'Den');
+  expect((await apiRequest(app, 'PATCH', `/nodes/${nodeId}`, { roomId: 1 })).status).toBe(200);
+  const tv = { roomId: 1, name: 'TV', type: 'TV', nodeId };
+  expect((await apiRequest(app, 'POST', '/devices', tv)).status).toBe(201);
+  expect((await apiRequest(app, 'POST', '/devices/1/buttons', { name: 'Power' })).status).toBe(201);
+  return remote;
+}
+
 /** Matches a timestamp as the API writes it. */
 export const ISO = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 
@@ -604,6 +698,23 @@ export function expectError(
     status,
     body: { statusCode: status, message, error, ...(code && { code }) },
   });
+}
+
+/**
+ * Captures the HTTP error a call throws.
+ *
+ * @param call The call.
+ * @returns Its status and response body, as `expectError` takes them.
+ * @throws If the call returns, or throws something else.
+ */
+export function httpError(call: () => unknown): { status: number; body: unknown } {
+  try {
+    call();
+  } catch (e) {
+    if (e instanceof HttpException) return { status: e.getStatus(), body: e.getResponse() };
+    throw e;
+  }
+  throw new Error('expected an HttpException');
 }
 
 /**

@@ -7,6 +7,7 @@ import type { Job } from '../src/jobs/jobs.dto.js';
 import {
   age,
   apiRequest,
+  commandsReach,
   createRooms,
   dumpTables,
   insertButton,
@@ -65,15 +66,6 @@ const submit = (resources: string[] = []): Job =>
  * @returns It as `GET /jobs/:id` shows it now.
  */
 const current = async (job: Job) => (await api('GET', `/jobs/${job.id}`)).body;
-
-/**
- * Waits until the node has received a number of commands.
- *
- * @param count How many.
- * @returns Resolves once it has.
- */
-const commandsReach = (count: number) =>
-  vi.waitFor(() => expect(esp.commands).toHaveLength(count), { timeout: 5000 });
 
 /**
  * Lists the job IDs of the commands the node received.
@@ -136,7 +128,7 @@ it.each([
     const running = submit(FIRST_BUTTON);
     const waiting = submit(FIRST_BUTTON);
     const sibling = submit(siblingResources);
-    await commandsReach(1);
+    await commandsReach(esp, 1);
 
     expect((await api('DELETE', `${path}?confirm=true`)).status).toBe(204);
 
@@ -144,7 +136,7 @@ it.each([
     expect(await current(running)).toMatchObject({ status: 'running' });
     expect(await current(sibling)).toMatchObject(QUEUED);
     await esp.reply({ id: running.id, result: 'done' });
-    await commandsReach(2);
+    await commandsReach(esp, 2);
     await esp.reply({ id: sibling.id, result: 'done' });
     await completes(sibling);
     expect(receivedIds()).toEqual([running.id, sibling.id]);
@@ -193,7 +185,7 @@ it.each([
 it('completes a running job whose device was deleted without restoring anything', async () => {
   await app.get(DataSource).query('DELETE FROM devices WHERE id <> 1');
   const running = submit(FIRST_BUTTON);
-  await commandsReach(1);
+  await commandsReach(esp, 1);
 
   expect((await api('DELETE', '/devices/1?confirm=true')).status).toBe(204);
   expect(await current(running)).toMatchObject({ status: 'running' });

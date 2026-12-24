@@ -5,14 +5,16 @@ import { JobsService, type SubmitRequest } from '../src/jobs/jobs.service.js';
 import type { Command } from '../src/jobs/job.js';
 import type { Job } from '../src/jobs/jobs.dto.js';
 import { MqttService } from '../src/mqtt/mqtt.service.js';
-import { NodesService } from '../src/nodes/nodes.service.js';
 import {
   apiRequest,
+  commandsReach,
   listNodes,
   openEvents,
   startBroker,
   startConnectedApp,
   startEsp,
+  waitForJob,
+  waitForNode,
   type EventStream,
   type ServerEvent,
   type SimulatedEsp,
@@ -73,9 +75,7 @@ function server(): INestApplication {
  * @returns Resolves once it does.
  */
 function nodeState(nodeId: string, online: boolean): Promise<void> {
-  return vi.waitFor(() => expect(server().get(NodesService).isOnline(nodeId)).toBe(online), {
-    timeout: 5000,
-  });
+  return waitForNode(server(), nodeId, online);
 }
 
 /**
@@ -132,20 +132,7 @@ const jobRequest = (id: string, method = 'GET') => apiRequest(server(), method, 
  * @returns Resolves once it does.
  */
 function jobBecomes(id: string, expected: Partial<Record<keyof Job, unknown>>): Promise<void> {
-  return vi.waitFor(async () => expect((await jobRequest(id)).body).toMatchObject(expected), {
-    timeout: 5000,
-  });
-}
-
-/**
- * Waits until a node has received a number of commands.
- *
- * @param esp The node.
- * @param count How many.
- * @returns Resolves once it has.
- */
-function commandsReach(esp: SimulatedEsp, count: number): Promise<void> {
-  return vi.waitFor(() => expect(esp.commands).toHaveLength(count), { timeout: 5000 });
+  return waitForJob(server(), id, expected);
 }
 
 /**

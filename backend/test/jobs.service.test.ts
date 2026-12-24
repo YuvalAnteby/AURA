@@ -1,11 +1,11 @@
-import { HttpException, Logger, NotFoundException } from '@nestjs/common';
+import { Logger, NotFoundException } from '@nestjs/common';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/config.js';
 import { JobsService, type SubmitRequest, type SubmittedJob } from '../src/jobs/jobs.service.js';
 import { JobInvalidation } from '../src/jobs/job-invalidation.service.js';
 import type { Command } from '../src/jobs/job.js';
 import type { Job } from '../src/jobs/jobs.dto.js';
-import { FakePresence, FakeTransport, testConfig } from './helpers.js';
+import { FakePresence, FakeTransport, httpError, testConfig } from './helpers.js';
 
 const NODE = 'esp-a1b2c3';
 const OTHER = 'esp-000001';
@@ -85,23 +85,6 @@ const flush = () => vi.advanceTimersByTimeAsync(0);
  * @returns Resolves once the due timers ran.
  */
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
-
-/**
- * Captures the HTTP error a call throws.
- *
- * @param call The call.
- * @returns Its status and response body.
- * @throws If the call returns, or throws something else.
- */
-function httpError(call: () => unknown): { status: number; body: unknown } {
-  try {
-    call();
-  } catch (e) {
-    if (e instanceof HttpException) return { status: e.getStatus(), body: e.getResponse() };
-    throw e;
-  }
-  throw new Error('expected an HttpException');
-}
 
 beforeAll(() => Logger.overrideLogger(false));
 beforeEach(() => {
