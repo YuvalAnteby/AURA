@@ -25,7 +25,7 @@ A room is how people (and later the LLM) refer to a node: "the living room".
 | `GET /rooms` | | `200` rooms, sorted by name | |
 | `POST /rooms` | `{ "name", "description"? }` | `201` the room | `400` invalid, `409` name taken |
 | `PATCH /rooms/:id` | `{ "name"?, "description"? }` | `200` the room | `400`, `404`, `409` |
-| `DELETE /rooms/:id` | | `204`; its nodes become unassigned | `404` |
+| `DELETE /rooms/:id` | | `204`; its nodes become unassigned | `404`, `409` room contains devices |
 
 - `name`: required on create, trimmed, 1–50 characters, unique.
 - `description`: optional, trimmed, up to 500 characters, `null` clears it.
