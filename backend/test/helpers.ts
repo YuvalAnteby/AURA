@@ -120,9 +120,11 @@ export async function listNodes(
  */
 export async function startBroker(port = 0) {
   const broker = await Aedes.createBroker();
-  const published: { topic: string; payload: string }[] = [];
+  const published: { topic: string; payload: string; qos: number; retain: boolean }[] = [];
   broker.on('publish', (packet, client) => {
-    if (client) published.push({ topic: packet.topic, payload: packet.payload.toString() });
+    if (!client) return;
+    const { topic, qos, retain } = packet;
+    published.push({ topic, payload: packet.payload.toString(), qos, retain });
   });
   const server = createServer(broker.handle);
   const sockets = new Set<Socket>();

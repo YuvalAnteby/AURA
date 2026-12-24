@@ -692,3 +692,104 @@ describe('shutdown', () => {
     expect(publishedIds()).not.toContain(waiting.job.id);
   });
 });
+
+describe('guards', () => {
+  it('carries on when onDispatch throws, since the command is already sent', () => {
+    let submitted: SubmittedJob | undefined;
+    expect(() => {
+      submitted = submit({
+        onDispatch: () => {
+          throw new Error('x');
+        },
+      });
+    }).not.toThrow();
+    const id = submitted?.job.id ?? '';
+    const { job: next } = submit();
+    expect(publishedIds()).toEqual([id]);
+    expect(service.get(id).status).toBe('running');
+
+    transport.reply(NODE, { id, result: 'done' });
+
+    expect(service.get(id).status).toBe('completed');
+    expect(publishedIds()).toEqual([id, next.id]);
+  });
+
+  it('rejects a job submitted during shutdown as MQTT_DISCONNECTED, arming no timer', () => {
+    service.onModuleDestroy();
+
+    expect(httpError(() => submit())).toEqual({
+      status: 409,
+      body: {
+        statusCode: 409,
+        message: 'Not connected to the MQTT broker',
+        error: 'Conflict',
+        code: 'MQTT_DISCONNECTED',
+      },
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(transport.published).toEqual([]);
+  });
+
+  it('publishes nothing waiting while the broker connection is down', () => {
+    const { job: a } = submit();
+    const { job: b } = submit();
+    transport.connected = false;
+
+    done(a);
+
+    expect(publishedIds()).toEqual([a.id]);
+    expect(service.get(b.id).status).toBe('queued');
+  });
+
+  it('clears the hold timer when the late reply releases the hold', async () => {
+    const { job: a } = submit();
+    presence.set(NODE, false);
+    presence.set(NODE, true);
+    submit();
+
+    done(a);
+    await flush();
+
+    // The retention of the lost job and the deadline of the next one.
+    expect(vi.getTimerCount()).toBe(2);
+  });
+
+  it('does not let the released hold cut a later pause short', async () => {
+    const { job: a } = submit(); // its deadline, and so the hold, would end at 6 s
+    presence.set(NODE, false);
+    presence.set(NODE, true);
+    const { job: b } = submit();
+    const { job: c } = submit();
+    await advance(3000);
+    done(a);
+    await advance(2000);
+    transport.reply(NODE, { id: b.id, result: 'busy' }); // pauses the node until 7 s
+
+    await advance(1999);
+    expect(publishedIds()).toEqual([a.id, b.id]);
+    await advance(1);
+    expect(publishedIds()).toEqual([a.id, b.id, c.id]);
+  });
+
+  it('ends a job once when its beforeDispatch cancels it and then returns a code', async () => {
+    const { job: a } = submit();
+    const b = submit({
+      beforeDispatch: () => {
+        service.cancel(b.job.id);
+        return 'ROUTE_CHANGED';
+      },
+    });
+    const { job: c } = submit();
+
+    done(a);
+
+    expect(changes.filter((job) => job.id === b.job.id).map((job) => job.status)).toEqual([
+      'queued',
+      'cancelled',
+    ]);
+    const cancelled = { status: 'cancelled', errorCode: 'CANCELLED' };
+    expect(service.get(b.job.id)).toMatchObject(cancelled);
+    await expect(b.outcome).resolves.toMatchObject({ job: cancelled });
+    expect(publishedIds()).toEqual([a.id, c.id]);
+  });
+});
