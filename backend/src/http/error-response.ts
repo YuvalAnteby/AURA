@@ -24,6 +24,24 @@ export class ErrorResponse {
   code?: string;
 }
 
+/** An HTTP error with a `code`, which code that catches it can read as well. */
+export class CodedError extends HttpException {
+  /**
+   * Builds the error.
+   *
+   * @param code Cause, as also found in the body.
+   * @param body The response body.
+   * @param status HTTP status.
+   */
+  constructor(
+    readonly code: string,
+    body: Record<string, unknown>,
+    status: HttpStatus,
+  ) {
+    super(body, status);
+  }
+}
+
 /**
  * Builds an HTTP error whose body also carries a machine-readable `code`.
  *
@@ -38,9 +56,9 @@ export function codedError(
   code: string,
   message: string,
   details: Record<string, unknown> = {},
-): HttpException {
+): CodedError {
   const error = STATUS_CODES[status] ?? 'Error';
-  return new HttpException({ statusCode: status, message, error, code, ...details }, status);
+  return new CodedError(code, { statusCode: status, message, error, code, ...details }, status);
 }
 
 /**

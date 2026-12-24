@@ -44,6 +44,12 @@ export const JOB_STATUSES = [
 /** One of {@link JOB_STATUSES}. */
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
+/** Where one group of a sequence is: not yet submitted, as its job is, or never to be sent. */
+export const GROUP_STATUSES = ['pending', ...JOB_STATUSES, 'skipped'] as const;
+
+/** One of {@link GROUP_STATUSES}. */
+export type GroupStatus = (typeof GROUP_STATUSES)[number];
+
 /** A signal of a decoded protocol. */
 export interface CodeSignal {
   kind: 'code';
