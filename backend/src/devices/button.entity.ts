@@ -15,7 +15,7 @@ import { Device } from './device.entity.js';
 @Entity('buttons')
 @Index('buttons_device_name', { synchronize: false })
 @Check('button_name', "trim(name, char(9,10,11,12,13,32,160)) <> ''")
-@Check('button_signal', 'signal IS NULL OR json_valid(signal)')
+@Check('button_signal', "signal IS NULL OR (json_valid(signal) AND json_type(signal) = 'object')")
 @Check('button_learned', '(signal IS NULL) = (learnedAt IS NULL)')
 export class Button {
   @PrimaryGeneratedColumn() id!: number;

@@ -153,8 +153,9 @@ describe('remotes', () => {
         isLearned: true,
       });
     }
-    for (const patch of [{ signal: '{' }, { signal: null }, { learnedAt: null }])
-      await expect(buttons.update(1, patch)).rejects.toThrow(/CHECK/);
+    for (const value of ['{', 'null', '123', '"x"', '[]', null])
+      await expect(buttons.update(1, { signal: value })).rejects.toThrow(/CHECK/);
+    await expect(buttons.update(1, { learnedAt: null })).rejects.toThrow(/CHECK/);
   });
   it('detaches removed nodes and cascades only within the deleted parent', async () => {
     await db.getRepository(Node).delete('esp-a1b2c3');

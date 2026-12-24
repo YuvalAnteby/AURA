@@ -34,7 +34,7 @@ export class Remotes1797672320689 implements MigrationInterface {
         "createdAt" datetime NOT NULL DEFAULT (datetime('now')),
         "updatedAt" datetime NOT NULL DEFAULT (datetime('now')),
         CONSTRAINT "button_learned" CHECK ((signal IS NULL) = (learnedAt IS NULL)),
-        CONSTRAINT "button_signal" CHECK (signal IS NULL OR json_valid(signal)),
+        CONSTRAINT "button_signal" CHECK (signal IS NULL OR (json_valid(signal) AND json_type(signal) = 'object')),
         CONSTRAINT "button_name" CHECK (trim(name, char(9,10,11,12,13,32,160)) <> ''),
         CONSTRAINT "FK_119de9682458771a3c3236bd33e" FOREIGN KEY ("deviceId") REFERENCES "devices" ("id") ON DELETE CASCADE ON UPDATE NO ACTION)`);
     const normalized = 'trim(name, char(9,10,11,12,13,32,160)) COLLATE NOCASE';
