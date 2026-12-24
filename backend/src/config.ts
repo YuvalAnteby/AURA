@@ -1,3 +1,6 @@
+/** The longest delay `setTimeout` takes; it fires a longer one at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 /** The validated settings. Fields are named (not positional), so adding one never reorders the others. */
 export class AppConfig {
   readonly port!: number;
@@ -7,6 +10,12 @@ export class AppConfig {
   readonly mqttPassword?: string;
   /** Swagger UI and the OpenAPI document: off in production (the Docker image sets NODE_ENV). */
   readonly swagger!: boolean;
+  /** How many jobs may wait for one node, the running one not counted. */
+  readonly jobQueueCapacity!: number;
+  /** How long a job may wait for its node before it expires. */
+  readonly jobMaxWaitMs!: number;
+  /** How long a finished job stays readable. */
+  readonly jobRetentionMs!: number;
 
   constructor(values: AppConfig) {
     Object.assign(this, values);
@@ -34,7 +43,43 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   if (mqttUsername && !mqttPassword)
     errors.push('MQTT_PASSWORD is required when MQTT_USERNAME is set');
 
+  const jobQueueCapacity = positiveInt(env, 'JOB_QUEUE_CAPACITY', 20, errors);
+  const jobMaxWaitMs = positiveInt(env, 'JOB_MAX_WAIT_MS', 30_000, errors);
+  const jobRetentionMs = positiveInt(env, 'JOB_RETENTION_MS', 600_000, errors);
+
   if (errors.length > 0) throw new Error(`Invalid configuration:\n- ${errors.join('\n- ')}`);
   const swagger = env.NODE_ENV !== 'production';
-  return new AppConfig({ port, dbPath, mqttUrl, mqttUsername, mqttPassword, swagger });
+  return new AppConfig({
+    port,
+    dbPath,
+    mqttUrl,
+    mqttUsername,
+    mqttPassword,
+    swagger,
+    jobQueueCapacity,
+    jobMaxWaitMs,
+    jobRetentionMs,
+  });
+}
+
+/**
+ * Reads an optional count or duration.
+ *
+ * @param env The environment.
+ * @param name Variable name.
+ * @param fallback Value when it is unset.
+ * @param errors Collects the problem, if the value is not an integer a timer can take.
+ * @returns The number; unusable if a problem was added.
+ */
+function positiveInt(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  fallback: number,
+  errors: string[],
+): number {
+  const value = Number(env[name] ?? fallback);
+  if (!Number.isInteger(value) || value < 1 || value > MAX_TIMER_MS) {
+    errors.push(`${name} must be an integer 1-${MAX_TIMER_MS}, got "${env[name]}"`);
+  }
+  return value;
 }

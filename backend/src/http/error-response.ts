@@ -1,4 +1,6 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { STATUS_CODES } from 'node:http';
+import { HttpException, type HttpStatus } from '@nestjs/common';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /** Nest's default error body, documented once for every error response. */
 export class ErrorResponse {
@@ -14,4 +16,23 @@ export class ErrorResponse {
 
   @ApiProperty({ example: 'Not Found' })
   error!: string;
+
+  @ApiPropertyOptional({
+    example: 'QUEUE_FULL',
+    description: 'Machine-readable cause, only on errors a client may handle by kind',
+  })
+  code?: string;
+}
+
+/**
+ * Builds an HTTP error whose body also carries a machine-readable `code`.
+ *
+ * @param status HTTP status.
+ * @param code Cause, such as `NODE_OFFLINE`.
+ * @param message Explanation for a person.
+ * @returns The exception to throw.
+ */
+export function codedError(status: HttpStatus, code: string, message: string): HttpException {
+  const error = STATUS_CODES[status] ?? 'Error';
+  return new HttpException({ statusCode: status, message, error, code }, status);
 }
