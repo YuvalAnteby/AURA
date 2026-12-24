@@ -1,9 +1,11 @@
+import { Device } from '../devices/device.entity.js';
+import { Button } from '../devices/button.entity.js';
 import type { DataSourceOptions } from 'typeorm';
 import { Node } from '../nodes/node.entity.js';
 import { Room } from '../rooms/room.entity.js';
 import { migrations } from './migrations/index.js';
 
-export const entities = [Room, Node];
+export const entities = [Room, Node, Device, Button];
 
 export function dataSourceOptions(dbPath: string): DataSourceOptions {
   return {

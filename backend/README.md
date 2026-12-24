@@ -30,6 +30,18 @@ SQLite through TypeORM and `better-sqlite3`, in WAL mode. `synchronize` is off: 
 
 To change the schema: edit the entity, run `npm run dev` once so your local DB is up to date, then `npm run migration:generate -- src/db/migrations/<Name>`, and add the new class to `src/db/migrations/index.ts`.
 
+### Rebuilding tables
+
+TypeORM changes most SQLite tables by copying them to a new one. It does not understand the triggers and expression indexes from the `Remotes` migration, so a generated migration that rebuilds `nodes`, `devices` or `buttons` fails until you edit it. In both `up` and `down`:
+
+1. Before the generated statements, drop the triggers `devices_route_insert`, `devices_route_update` and `nodes_detach_devices`.
+2. Replace any generated `devices_room_name` or `buttons_device_name` index on a `"null"` column with the original expression index.
+3. After the generated statements, recreate all three triggers.
+
+Copy the SQL from `src/db/migrations/1797672320689-Remotes.ts`. `migration:check` compares entities only, so it does not notice a missing trigger or expression index. The database tests do.
+
+For a simple new column, replace the generated rebuild with `ALTER TABLE ... ADD COLUMN`, which leaves the triggers and indexes in place.
+
 ## API docs (Swagger)
 
 `npm run dev`, then open `http://localhost:3000/docs` (Swagger UI) or `/docs/openapi.json` (OpenAPI, for client codegen). The contract summary for the frontend is [API wiki](https://github.com/YuvalAnteby/AURA/wiki/API). Swagger is off when `NODE_ENV=production`, which the Docker image sets.

@@ -132,3 +132,29 @@ describe('nodes', () => {
     expect((await api('PATCH', '/nodes/esp-a1b2c3', { roomId: -1 })).status).toBe(400);
   });
 });
+
+it.each([2, null])('preserves learned actions when a node moves to room %s', async (roomId) => {
+  const db = app.get(DataSource);
+  await api('POST', '/rooms', { name: 'Den' });
+  await api('POST', '/rooms', { name: 'Kitchen' });
+  await db.getRepository(Node).save({ id: 'esp-a1b2c3', roomId: 1 });
+  await db.query("INSERT INTO devices(roomId,nodeId,name,type) VALUES(1,'esp-a1b2c3','TV','TV')");
+  const signal = '{"kind":"raw","freq_khz":38,"timings":[9000,4500]}';
+  await db.query(
+    "INSERT INTO buttons(deviceId,name,signal,learnedAt) VALUES(1,'Power',?,CURRENT_TIMESTAMP)",
+    [signal],
+  );
+  expect((await api('PATCH', '/nodes/esp-a1b2c3', { roomId })).status).toBe(200);
+  expect(await db.query('SELECT roomId,nodeId FROM devices')).toEqual([
+    { roomId: 1, nodeId: null },
+  ]);
+  expect(await db.query('SELECT signal FROM buttons')).toEqual([{ signal }]);
+});
+
+it('refuses to delete a room containing devices', async () => {
+  const db = app.get(DataSource);
+  await api('POST', '/rooms', { name: 'Den' });
+  await db.query("INSERT INTO devices(roomId,name,type) VALUES(1,'TV','TV')");
+  expect((await api('DELETE', '/rooms/1')).status).toBe(409);
+  expect(await db.query('SELECT roomId FROM devices')).toEqual([{ roomId: 1 }]);
+});

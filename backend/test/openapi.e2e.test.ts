@@ -44,7 +44,7 @@ it('documents every route with its status codes', () => {
   expect(documented).toEqual({
     '/health': { get: ['200'] },
     '/rooms': { get: ['200'], post: ['201', '400', '409'] },
-    '/rooms/{id}': { patch: ['200', '400', '404', '409'], delete: ['204', '400', '404'] },
+    '/rooms/{id}': { patch: ['200', '400', '404', '409'], delete: ['204', '400', '404', '409'] },
     '/nodes': { get: ['200'] },
     '/nodes/{id}': { patch: ['200', '400', '404'] },
   });
