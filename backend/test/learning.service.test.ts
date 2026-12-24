@@ -36,6 +36,8 @@ const SEND: Command = {
   type: 'send',
   steps: [{ ir: { kind: 'code', protocol: 'NEC', value: '0x8E700FF', bits: 32 } }],
 };
+/** The largest command a node is sent, in bytes. */
+const MAX_COMMAND_BYTES = 8160;
 /** Every key of a session, sorted; the candidate is never one of them. */
 const SESSION_KEYS = [
   'buttonId',
@@ -224,6 +226,27 @@ const FINAL: State[] = ['failed', 'discarded', 'superseded', 'invalidated', 'exp
 
 /** The states in which a session has no candidate to test or confirm. */
 const NOT_READY: State[] = ['queued', 'dispatched', ...FINAL];
+
+/**
+ * Measures the command that would test a signal, with a job ID of 36 characters.
+ *
+ * @param ir The signal.
+ * @returns Its size in bytes.
+ */
+const testCommandBytes = (ir: unknown) =>
+  Buffer.byteLength(JSON.stringify({ id: '0'.repeat(36), type: 'send', steps: [{ ir }] }));
+
+/**
+ * Pads a code signal with an extra field until the command that would test it has a given size. The
+ * padding is mostly two-byte characters, so the command has far fewer characters than bytes.
+ *
+ * @param bytes Size of the whole command.
+ * @returns The signal.
+ */
+function signalSentAs(bytes: number): Record<string, unknown> {
+  const room = bytes - testCommandBytes({ ...SIGNALS.code, note: '' });
+  return { ...SIGNALS.code, note: 'é'.repeat(Math.floor(room / 2)) + 'x'.repeat(room % 2) };
+}
 
 /**
  * Writes one argument of a log call as text, keeping the message and stack of an error.
@@ -448,6 +471,7 @@ describe('capturing', () => {
     ['an empty object', {}],
     ['an unknown kind', { kind: 'wave' }],
     ['65 bits', { ...SIGNALS.code, bits: 65 }],
+    ['a signal whose send command is one byte too large', signalSentAs(MAX_COMMAND_BYTES + 1)],
   ])('fails the session as INVALID_SIGNAL when learned carries %s', async (_name, signal) => {
     const { sessionId, jobId } = await capture(1, signal);
 
@@ -460,6 +484,15 @@ describe('capturing', () => {
     expect(learning.get(sessionId)).toMatchObject(failed);
     expect(announced(sessionId)).toEqual(['dispatched', 'failed']);
     expect(jobs.get(jobId).status).toBe('completed');
+  });
+
+  it('makes a capture whose send command is exactly at the limit ready, and can test it', async () => {
+    const { sessionId } = await capture(1, signalSentAs(MAX_COMMAND_BYTES));
+    expect(status(sessionId)).toBe('ready');
+
+    const { jobId } = learning.test(sessionId);
+
+    expect(Buffer.byteLength(JSON.stringify(commandOf(jobId)))).toBe(MAX_COMMAND_BYTES);
   });
 
   it.each<[string, Record<string, unknown>]>([
@@ -481,7 +514,7 @@ describe('capturing', () => {
 
   it.each<[string, Record<string, unknown>, string[], LearningStatus]>([
     [
-      'a valid capture',
+      'a valid capture, tested and confirmed',
       { kind: 'code', protocol: 'SECRET_PROTOCOL', value: '0xFEEDFACE1', bits: 40 },
       ['FEEDFACE', 'SECRET_PROTOCOL'],
       'ready',
@@ -511,6 +544,11 @@ describe('capturing', () => {
     try {
       const { sessionId } = await capture(1, signal);
       expect(status(sessionId)).toBe(expected);
+      if (expected === 'ready') {
+        await done(learning.test(sessionId).jobId);
+        await learning.confirm(sessionId);
+      }
+      expect(status(sessionId)).toBe(expected === 'ready' ? 'confirmed' : expected);
       // The job service logs this one, which shows that the recorder is live.
       await done('stray');
     } finally {
@@ -1093,6 +1131,57 @@ describe('discarding', () => {
 
     expect(learning.get(sessionId)).toEqual(before);
     expect(events).toHaveLength(said);
+  });
+});
+
+// The hook in the states that the HTTP tests do not reach.
+describe('invalidating a button', () => {
+  /** A session with a job waiting behind the one that keeps the node busy. */
+  interface Waiting {
+    sessionId: string;
+    jobId: string;
+    busy: string;
+  }
+
+  it.each<[string, () => Promise<Waiting>]>([
+    [
+      'capture',
+      async () => {
+        const busy = occupy();
+        const { sessionId, jobId } = await learning.learn(1);
+        return { sessionId, jobId, busy };
+      },
+    ],
+    [
+      'test',
+      async () => {
+        const { sessionId } = await capture();
+        const busy = occupy();
+        return { sessionId, jobId: learning.test(sessionId).jobId, busy };
+      },
+    ],
+  ])('ends a session whose %s is waiting, and never sends it', async (_kind, start) => {
+    const { sessionId, jobId, busy } = await start();
+
+    invalidation.invalidate(['button:1']);
+    await flush();
+    await done(busy);
+
+    expect(jobs.get(jobId)).toMatchObject({ status: 'cancelled', errorCode: 'INVALIDATED' });
+    expect(published()).not.toContain(jobId);
+    expect(learning.get(sessionId)).toMatchObject({ status: 'invalidated', errorCode: null });
+    expect(announced(sessionId).at(-1)).toBe('invalidated');
+  });
+
+  it('ends a session whose test is running, and the outcome does not revive it', async () => {
+    const { sessionId } = await capture();
+    const { jobId } = learning.test(sessionId);
+
+    invalidation.invalidate(['button:1']);
+    await done(jobId);
+
+    expect(jobs.get(jobId).status).toBe('completed');
+    expect(learning.get(sessionId)).toMatchObject({ status: 'invalidated', lastTest: null });
   });
 });
 
