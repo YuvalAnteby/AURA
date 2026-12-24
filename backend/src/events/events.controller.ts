@@ -16,6 +16,11 @@ import { EventsService } from './events.service.js';
 @Controller('events')
 @ApiExtraModels(Job, NodeStatus)
 export class EventsController {
+  /**
+   * Takes the event source.
+   *
+   * @param events Builds the stream.
+   */
   constructor(private readonly events: EventsService) {}
 
   /**

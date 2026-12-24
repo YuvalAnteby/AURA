@@ -21,6 +21,11 @@ const NOT_FOUND = {
 @ApiTags('jobs')
 @Controller('jobs')
 export class JobsController {
+  /**
+   * Takes the job service.
+   *
+   * @param jobs Looks jobs up and cancels them.
+   */
   constructor(private readonly jobs: JobsService) {}
 
   /**

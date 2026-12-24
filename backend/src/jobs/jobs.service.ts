@@ -59,7 +59,8 @@ export interface SubmitRequest {
   resources?: readonly string[];
   /**
    * Last check, run synchronously just before publishing. It must not call back into the job
-   * service or `JobInvalidation`.
+   * service or `JobInvalidation`. If the node is free, it runs inside `submit`, before the caller
+   * has the job.
    *
    * @returns An error code to fail the job with instead of publishing, or null to go ahead.
    * @throws Anything; the job then fails as `DISPATCH_CHECK_FAILED`.
@@ -67,7 +68,8 @@ export interface SubmitRequest {
   beforeDispatch?: () => string | null;
   /**
    * Called synchronously, once, right after the publish starts. It must not call back into the job
-   * service or `JobInvalidation`.
+   * service or `JobInvalidation`. If the node is free, it runs before `submit` returns, so take
+   * the job ID from its argument.
    *
    * @param job The running job.
    * @throws Anything; it is logged and the job carries on.
@@ -164,13 +166,14 @@ export class JobsService implements OnModuleDestroy {
    * @param request The command and its hooks.
    * @returns The job and the promise of its outcome.
    * @throws 400 `INVALID_COMMAND`, 409 `MQTT_DISCONNECTED`, 409 `NODE_OFFLINE` or 429
-   *   `QUEUE_FULL`; no job is created then.
+   *   `QUEUE_FULL`; no job is created then. Shutting down counts as `MQTT_DISCONNECTED`.
    */
   submit(request: SubmitRequest): SubmittedJob {
     const { nodeId, command } = request;
     const problem = checkCommand(command);
     if (problem) throw codedError(HttpStatus.BAD_REQUEST, 'INVALID_COMMAND', problem);
-    if (!this.mqtt.connected) {
+    // HTTP is still served while the app closes, but nothing queued then would ever be sent.
+    if (this.closing || !this.mqtt.connected) {
       throw codedError(
         HttpStatus.CONFLICT,
         'MQTT_DISCONNECTED',
@@ -308,9 +311,10 @@ export class JobsService implements OnModuleDestroy {
       if (!record || !request) return;
       clearTimeout(record.timer);
       const refusal = this.refusal(record, request);
+      // The check itself may have ended the job.
+      if (record.job.status !== 'queued') continue;
       if (refusal !== null) this.finish(record, 'failed', refusal);
-      // Skipped if the check itself ended the job.
-      else if (record.job.status === 'queued') this.dispatch(lane, record, request);
+      else this.dispatch(lane, record, request);
     }
   }
 

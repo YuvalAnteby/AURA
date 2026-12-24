@@ -10,7 +10,7 @@ export class ErrorResponse {
   @ApiProperty({
     oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
     example: 'Room 7 not found',
-    description: 'A list of the failed validations for a 400, otherwise one message',
+    description: 'A list of the failed validations for an invalid body, otherwise one message',
   })
   message!: string | string[];
 

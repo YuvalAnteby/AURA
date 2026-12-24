@@ -108,8 +108,13 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const reply = parseReply(topic, payload);
-    if (reply) this.replies.next(reply);
-    else this.logger.warn(`Ignored message on ${topic}: ${payload.slice(0, 100)}`);
+    if (reply) {
+      this.replies.next(reply);
+      return;
+    }
+    // A bad reply can still hold a learned signal, which stays out of the log.
+    const body = topic.endsWith('/evt') ? `${payload.length} characters` : payload.slice(0, 100);
+    this.logger.warn(`Ignored message on ${topic}: ${body}`);
   }
 
   /**

@@ -6,7 +6,7 @@
 
 JSON in and out, camelCase fields, dates as ISO 8601 strings. No auth in the app: the Pi is only reachable through Tailscale (issue #3).
 
-Errors use Nest's shape: `{ "statusCode": 404, "message": "Room 7 not found", "error": "Not Found" }`. For a 400, `message` is a list of the failed validations. Some errors also carry a machine-readable `code`, listed with the requests that return them: `{ "statusCode": 409, "message": "Node esp-a1b2c3 is offline", "error": "Conflict", "code": "NODE_OFFLINE" }`.
+Errors use Nest's shape: `{ "statusCode": 404, "message": "Room 7 not found", "error": "Not Found" }`. For a 400 from an invalid request body, `message` is a list of the failed validations; otherwise it is one string. Some errors also carry a machine-readable `code`, listed with the requests that return them: `{ "statusCode": 409, "message": "Node esp-a1b2c3 is offline", "error": "Conflict", "code": "NODE_OFFLINE" }`.
 
 ## Health
 
@@ -84,6 +84,7 @@ A job is one command for one node: `send` IR, or `learn` a signal. Each node run
 - `status`: `queued` → `running` → `completed`, `failed` or `timed_out`. A `queued` job can also become `cancelled` or `failed`.
 - `completed` means the node emitted the IR (or captured a signal), not that the appliance reacted.
 - `outcomeUnknown: true` means the node may have run the command all the same. Don't repeat such a command automatically: many IR codes toggle.
+- Don't repeat a `COMMAND_FAILED` command automatically either: earlier steps of a sequence may have been emitted.
 - `reason`: the node's explanation for `COMMAND_FAILED` and `COMMAND_INVALID`, otherwise `null`.
 - `startedAt` is when the command was sent (`null` if it never was), `finishedAt` when the job ended.
 - A finished job stays readable for `JOB_RETENTION_MS` (10 minutes), then it is a `404`. So is every job from before a backend restart.
@@ -98,7 +99,7 @@ A job is one command for one node: `send` IR, or `learn` a signal. Each node run
 | `CONNECTION_LOST` | `failed` | The node or the broker was lost while it ran | `true` |
 | `PUBLISH_FAILED` | `failed` | Sending the command failed | `true` |
 | `NODE_BUSY` | `failed` | The node was busy with something else and did nothing | `false` |
-| `COMMAND_FAILED` | `failed` | The node could not carry it out | `false` |
+| `COMMAND_FAILED` | `failed` | The node started but could not finish; earlier steps may have been emitted | `false` |
 | `COMMAND_INVALID` | `failed` | The node rejected the command | `false` |
 | `LEARN_TIMEOUT` | `failed` | No signal was captured in time | `false` |
 | `DISPATCH_CHECK_FAILED` | `failed` | The final check before sending could not run | `false` |
