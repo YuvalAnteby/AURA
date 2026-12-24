@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Node } from '../src/nodes/node.entity.js';
 import {
   apiRequest,
+  learnButton,
   listNodes,
   startApp,
   startBroker,
@@ -80,6 +81,8 @@ it('documents every route with its status codes', () => {
     '/learning-sessions/{id}': { get: ['200', '404'], delete: ['204', '404', '409'] },
     '/learning-sessions/{id}/test': { post: ['202', '404', '409', '429'] },
     '/learning-sessions/{id}/confirm': { post: ['200', '404', '409'] },
+    '/buttons/{id}/send': { post: ['202', '400', '404', '409', '429'] },
+    '/sequences/run': { post: ['202', '400', '404', '409', '429'] },
   });
 });
 
@@ -107,7 +110,40 @@ it('documents /events as a server-sent event stream', () => {
   expect(keys(content ?? {})).toContain('text/event-stream');
 });
 
+/**
+ * Reads the schemas an event or response body may have.
+ *
+ * @param path Documented path.
+ * @param type Content type of its 200 response.
+ * @returns The `$ref`s of its `oneOf`, sorted.
+ */
+function alternatives(path: string, type: string): string[] {
+  const content = Object(spec.paths[path]?.get?.responses['200']?.content);
+  const oneOf: { $ref: string }[] = content[type]?.schema?.oneOf ?? [];
+  return oneOf.map(({ $ref }) => $ref).toSorted();
+}
+
+it('documents GET /jobs/{id} as either a Job or a SequenceJob', () => {
+  expect(alternatives('/jobs/{id}', 'application/json')).toEqual([
+    '#/components/schemas/Job',
+    '#/components/schemas/SequenceJob',
+  ]);
+});
+
+it('documents a SequenceJob among the events', () => {
+  expect(alternatives('/events', 'text/event-stream')).toContain(
+    '#/components/schemas/SequenceJob',
+  );
+});
+
 describe('request schemas', () => {
+  it('RunSequenceDto requires 1-32 steps of two shapes', () => {
+    expect(schema('RunSequenceDto')?.required).toEqual(['steps']);
+    const steps = schema('RunSequenceDto')?.properties.steps;
+    expect(steps).toMatchObject({ type: 'array', minItems: 1, maxItems: 32 });
+    expect(Object(steps?.items).oneOf).toHaveLength(2);
+  });
+
   it('CreateRoomDto requires a name', () => {
     expect(schema('CreateRoomDto')?.required).toEqual(['name']);
     expect(schema('CreateRoomDto')?.properties.description).toMatchObject({
@@ -246,6 +282,38 @@ describe('response schemas match what the API returns', () => {
       const body = Object(res.body);
       expect(keys(body)).toEqual(keys(schema('LearningSession')?.properties ?? {}));
       expect(keys(body)).toEqual((schema('LearningSession')?.required ?? []).toSorted());
+    } finally {
+      for (const cleanup of cleanups.toReversed()) await cleanup();
+    }
+  });
+
+  it('SequenceJob and the Job of a group have exactly the keys of real responses, all required', async () => {
+    expect(schema('SequenceJob')).toBeDefined();
+    const cleanups: (() => unknown)[] = [];
+    try {
+      const remote = await startRemote(cleanups);
+      await learnButton(remote.app, 1);
+      const accepted = await apiRequest(remote.app, 'POST', '/sequences/run', {
+        steps: [{ buttonId: 1 }],
+      });
+      expect(accepted.status).toBe(202);
+      const { jobId } = Object(accepted.body);
+
+      const sequence = Object((await apiRequest(remote.app, 'GET', `/jobs/${jobId}`)).body);
+      const [group] = sequence.groups;
+      const child = Object((await apiRequest(remote.app, 'GET', `/jobs/${group.jobId}`)).body);
+
+      const item = Object(schema('SequenceJob')?.properties.groups).items;
+      const groupSchema = schema(String(item?.$ref).split('/').at(-1) ?? '');
+      for (const [body, documented] of [
+        [sequence, schema('SequenceJob')],
+        [group, groupSchema],
+        [child, schema('Job')],
+      ] as const) {
+        expect(keys(body)).toEqual(keys(documented?.properties ?? {}));
+        expect(keys(body)).toEqual((documented?.required ?? []).toSorted());
+      }
+      expect(keys(child)).toContain('parentId');
     } finally {
       for (const cleanup of cleanups.toReversed()) await cleanup();
     }

@@ -594,6 +594,43 @@ describe('cancelling', () => {
   });
 });
 
+describe('jobs of a sequence', () => {
+  it('report their sequence as parentId, and other jobs report null', () => {
+    const { job: alone } = submit();
+    const { job: child } = submit({ parentId: 'sequence-1' });
+
+    expect(alone.parentId).toBeNull();
+    expect(child.parentId).toBe('sequence-1');
+    expect(service.get(child.id).parentId).toBe('sequence-1');
+  });
+
+  it('can only be cancelled through their sequence', () => {
+    submit();
+    const { job: child } = submit({ parentId: 'sequence-1' });
+    const refusal = {
+      status: 409,
+      body: {
+        statusCode: 409,
+        message: `Job ${child.id} is part of sequence sequence-1 and cannot be cancelled on its own`,
+        error: 'Conflict',
+        code: 'JOB_NOT_CANCELLABLE',
+      },
+    };
+
+    expect(httpError(() => service.cancel(child.id))).toEqual(refusal);
+    expect(httpError(() => service.cancel(child.id, 'sequence-2'))).toEqual(refusal);
+    expect(service.get(child.id).status).toBe('queued');
+
+    service.cancel(child.id, 'sequence-1');
+    expect(service.get(child.id)).toMatchObject({ status: 'cancelled', errorCode: 'CANCELLED' });
+    const { job: sent } = submit({ nodeId: OTHER, parentId: 'sequence-1' });
+    expect(httpError(() => service.cancel(sent.id, 'sequence-1'))).toMatchObject({
+      status: 409,
+      body: { message: `Job ${sent.id} is running; only queued jobs can be cancelled` },
+    });
+  });
+});
+
 describe('dispatch hooks', () => {
   it('fails the job with the code beforeDispatch returns, without publishing', async () => {
     const { job, outcome } = submit({ beforeDispatch: () => 'ROUTE_CHANGED' });
