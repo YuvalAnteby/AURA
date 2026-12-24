@@ -1,0 +1,42 @@
+import { Controller, Sse, type MessageEvent } from '@nestjs/common';
+import {
+  ApiExtraModels,
+  ApiOkResponse,
+  ApiProduces,
+  ApiTags,
+  getSchemaPath,
+} from '@nestjs/swagger';
+import type { Observable } from 'rxjs';
+import { Job } from '../jobs/jobs.dto.js';
+import { NodeStatus } from '../nodes/nodes.dto.js';
+import { EventsService } from './events.service.js';
+
+/** The server-sent event stream. */
+@ApiTags('events')
+@Controller('events')
+@ApiExtraModels(Job, NodeStatus)
+export class EventsController {
+  /**
+   * Takes the event source.
+   *
+   * @param events Builds the stream.
+   */
+  constructor(private readonly events: EventsService) {}
+
+  /**
+   * Opens an event stream for one client.
+   *
+   * @returns The events from now on.
+   */
+  @Sse()
+  @ApiProduces('text/event-stream')
+  @ApiOkResponse({
+    description:
+      '`job` events carry a Job, `node` events a NodeStatus. An idle stream gets a ' +
+      '`: keep-alive` comment. Nothing is replayed.',
+    schema: { oneOf: [{ $ref: getSchemaPath(Job) }, { $ref: getSchemaPath(NodeStatus) }] },
+  })
+  stream(): Observable<MessageEvent> {
+    return this.events.stream();
+  }
+}

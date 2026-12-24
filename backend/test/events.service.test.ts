@@ -1,0 +1,61 @@
+import { Subject } from 'rxjs';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { EventsService } from '../src/events/events.service.js';
+import type { Job } from '../src/jobs/jobs.dto.js';
+import type { NodeStatus } from '../src/nodes/nodes.dto.js';
+
+let jobs: Subject<Job>;
+let nodes: Subject<NodeStatus>;
+let service: EventsService;
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-24T10:00:00Z') });
+  jobs = new Subject<Job>();
+  nodes = new Subject<NodeStatus>();
+  service = new EventsService({ changes$: jobs }, { status$: nodes });
+});
+afterEach(() => {
+  service?.onModuleDestroy();
+  vi.useRealTimers();
+});
+
+it('streams job and node events, keeps idle connections alive and completes on shutdown', async () => {
+  const job: Job = {
+    id: '3f0e1c2a-9b7d-4e55-8a11-0c6f2d9e4b10',
+    nodeId: 'esp-a1b2c3',
+    type: 'send',
+    status: 'queued',
+    errorCode: null,
+    reason: null,
+    outcomeUnknown: false,
+    createdAt: new Date(),
+    startedAt: null,
+    finishedAt: null,
+  };
+  const node: NodeStatus = { id: 'esp-a1b2c3', online: false, lastSeenAt: new Date() };
+  const messages: unknown[] = [];
+  const completed = vi.fn<() => void>();
+  service.stream().subscribe({ next: (message) => messages.push(message), complete: completed });
+
+  jobs.next(job);
+  nodes.next(node);
+  expect(messages).toEqual([
+    { type: 'job', data: job },
+    { type: 'node', data: node },
+  ]);
+
+  await vi.advanceTimersByTimeAsync(24_999);
+  expect(messages).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(messages.slice(2)).toEqual([{ comment: 'keep-alive' }]);
+  await vi.advanceTimersByTimeAsync(25_000);
+  expect(messages.slice(2)).toEqual([{ comment: 'keep-alive' }, { comment: 'keep-alive' }]);
+  expect(completed).not.toHaveBeenCalled();
+
+  service.onModuleDestroy();
+  expect(completed).toHaveBeenCalledOnce();
+  jobs.next(job);
+  await vi.advanceTimersByTimeAsync(25_000);
+  expect(messages).toHaveLength(4);
+  expect(vi.getTimerCount()).toBe(0);
+});
