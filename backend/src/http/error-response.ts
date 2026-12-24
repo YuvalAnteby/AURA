@@ -48,12 +48,14 @@ export function codedError(
  *
  * @param kind What was looked up.
  * @param id Its ID.
+ * @param details Further fields of the body.
  * @returns The exception to throw.
  */
 export function notFound(
   kind: 'Room' | 'Node' | 'Device' | 'Button',
   id: number | string,
+  details?: Record<string, unknown>,
 ): HttpException {
   const code = `${kind.toUpperCase()}_NOT_FOUND`;
-  return codedError(HttpStatus.NOT_FOUND, code, `${kind} ${id} not found`);
+  return codedError(HttpStatus.NOT_FOUND, code, `${kind} ${id} not found`, details);
 }

@@ -10,6 +10,7 @@ import { LearningModule } from './learning/learning.module.js';
 import { MqttModule } from './mqtt/mqtt.module.js';
 import { NodesModule } from './nodes/nodes.module.js';
 import { RoomsModule } from './rooms/rooms.module.js';
+import { SendModule } from './send/send.module.js';
 
 @Module({})
 export class AppModule {
@@ -25,6 +26,7 @@ export class AppModule {
         DevicesModule,
         JobsModule,
         LearningModule,
+        SendModule,
         EventsModule,
       ],
       providers: [

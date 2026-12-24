@@ -71,9 +71,3 @@ export class LearnAccepted {
   @ApiProperty({ format: 'uuid', description: 'The capture job' })
   jobId!: string;
 }
-
-/** The 202 of a test. */
-export class TestAccepted {
-  @ApiProperty({ format: 'uuid' })
-  jobId!: string;
-}

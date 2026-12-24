@@ -38,3 +38,9 @@ export class Job {
   @ApiProperty({ type: Date, nullable: true })
   finishedAt!: Date | null;
 }
+
+/** The 202 of a request that starts one job. */
+export class JobAccepted {
+  @ApiProperty({ format: 'uuid' })
+  jobId!: string;
+}
