@@ -1,58 +1,11 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
-import { IsNotEmpty, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
+import { PartialType } from '@nestjs/swagger';
+import { NamedDto } from '../http/named.dto.js';
 
-const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+/** Body of `POST /rooms`. */
+export class CreateRoomDto extends NamedDto('among rooms', {
+  name: 'Living room',
+  description: 'TV, soundbar and AC',
+}) {}
 
-export class CreateRoomDto {
-  @ApiProperty({
-    minLength: 1,
-    maxLength: 50,
-    example: 'Living room',
-    description: 'Trimmed. Unique.',
-  })
-  @Transform(trim)
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(50)
-  name!: string;
-
-  @ApiPropertyOptional({
-    type: String,
-    nullable: true,
-    maxLength: 500,
-    example: 'TV, soundbar and AC',
-  })
-  @IsOptional()
-  @Transform(trim)
-  @IsString()
-  @MaxLength(500)
-  description?: string | null;
-}
-
-export class UpdateRoomDto {
-  // Not @IsOptional(): it also skips null, and a null name would hit the NOT NULL column as a 500.
-  @ApiPropertyOptional({
-    minLength: 1,
-    maxLength: 50,
-    description: 'Trimmed. Unique. Omit to keep; null is rejected.',
-  })
-  @ValidateIf((_dto: UpdateRoomDto, value: unknown) => value !== undefined)
-  @Transform(trim)
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(50)
-  name?: string;
-
-  @ApiPropertyOptional({
-    type: String,
-    nullable: true,
-    maxLength: 500,
-    description: 'Omit to keep; null clears it.',
-  })
-  @IsOptional()
-  @Transform(trim)
-  @IsString()
-  @MaxLength(500)
-  description?: string | null;
-}
+/** Body of `PATCH /rooms/:id`: omitted fields are kept, and only `description` may be null. */
+export class UpdateRoomDto extends PartialType(CreateRoomDto, { skipNullProperties: false }) {}

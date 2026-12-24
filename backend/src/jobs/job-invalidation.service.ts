@@ -1,29 +1,61 @@
 import { Injectable } from '@nestjs/common';
 
 /**
- * Lets whatever changes rooms, devices or buttons cancel the jobs that were built from them,
- * without depending on the job queue.
+ * Names a button among the resources of a job.
+ *
+ * @param id Button ID.
+ * @returns Such as `button:12`.
+ */
+export function buttonKey(id: number): string {
+  return `button:${id}`;
+}
+
+/**
+ * Names a device among the resources of a job.
+ *
+ * @param id Device ID.
+ * @returns Such as `device:3`.
+ */
+export function deviceKey(id: number): string {
+  return `device:${id}`;
+}
+
+/**
+ * Lets whatever changes rooms, devices or buttons end what was built from them, without depending
+ * on the job queue.
+ *
+ * Each such change calls {@link JobInvalidation.invalidate} once, after its commit, whether or not
+ * anything is waiting. "The keys of a device" are its own and those of each of its buttons.
+ *
+ * | Change | Keys |
+ * | --- | --- |
+ * | Button deleted | the button's |
+ * | Device deleted, or its node changed | those of the device |
+ * | Room deleted | those of every device in the room |
+ * | Node moved to another room or unassigned | those of every device it served |
  */
 @Injectable()
 export class JobInvalidation {
-  private handler?: (keys: readonly string[]) => number;
+  private readonly handlers: ((keys: readonly string[]) => number)[] = [];
 
   /**
-   * Sets who cancels the jobs; the job service does so once.
+   * Adds someone to tell about changes; the job service is one.
    *
-   * @param handler Cancels the waiting jobs using any of the keys and returns how many.
+   * @param handler Synchronously ends whatever uses any of the keys and returns how many things it
+   *   ended.
    */
   register(handler: (keys: readonly string[]) => number): void {
-    this.handler = handler;
+    this.handlers.push(handler);
   }
 
   /**
-   * Cancels the waiting jobs that use any of the resources. Call it after the database commit.
+   * Tells every handler that the resources changed.
    *
    * @param keys Resource keys, such as `button:12` or `device:3`.
-   * @returns How many jobs were cancelled; 0 if nothing is registered.
+   * @returns How many things the handlers ended together.
+   * @throws If a handler throws; those registered after it are then not called.
    */
   invalidate(keys: readonly string[]): number {
-    return this.handler?.(keys) ?? 0;
+    return this.handlers.reduce((ended, handler) => ended + handler(keys), 0);
   }
 }

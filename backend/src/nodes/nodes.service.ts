@@ -1,8 +1,11 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Subject } from 'rxjs';
 import { Repository } from 'typeorm';
-import { Room } from '../rooms/room.entity.js';
+import { sqliteConnection } from '../db/sqlite.js';
+import { deviceResources } from '../devices/device-resources.js';
+import { notFound } from '../http/error-response.js';
+import { JobInvalidation } from '../jobs/job-invalidation.service.js';
 import { Node } from './node.entity.js';
 import type { NodeStatus } from './nodes.dto.js';
 
@@ -17,21 +20,49 @@ export class NodesService {
   /** Settles when the last queued presence write has. */
   private writes: Promise<unknown> = Promise.resolve();
 
+  /**
+   * Takes the repository and the hook.
+   *
+   * @param nodes The nodes.
+   * @param invalidation Told when a node leaves its room.
+   */
   constructor(
     @InjectRepository(Node) private readonly nodes: Repository<Node>,
-    @InjectRepository(Room) private readonly rooms: Repository<Room>,
+    private readonly invalidation: JobInvalidation,
   ) {}
 
   list(): Promise<Node[]> {
     return this.nodes.find({ relations: { room: true }, order: { id: 'ASC' } });
   }
 
+  /**
+   * Moves a node to a room, or unassigns it. Leaving a room detaches the devices it served there and
+   * cancels the jobs waiting to use them. Naming its current room writes nothing.
+   *
+   * @param id Node ID.
+   * @param roomId The new room, or null for none.
+   * @returns The node with its room.
+   * @throws 404 `NODE_NOT_FOUND` for an unknown node.
+   * @throws {BadRequestException} For an unknown room.
+   */
   async assignRoom(id: string, roomId: number | null): Promise<Node> {
-    if (!(await this.nodes.existsBy({ id }))) throw new NotFoundException(`Node ${id} not found`);
-    if (roomId !== null && !(await this.rooms.existsBy({ id: roomId }))) {
+    const db = await sqliteConnection(this.nodes.manager.dataSource);
+    // No await until the jobs are cancelled, so nothing changes in between.
+    const node = db
+      .prepare<{ roomId: number | null }>('SELECT roomId FROM nodes WHERE id = ?')
+      .get(id);
+    if (!node) throw notFound('Node', id);
+    if (roomId !== null && !db.prepare('SELECT 1 FROM rooms WHERE id = ?').get(roomId)) {
       throw new BadRequestException(`Room ${roomId} does not exist`);
     }
-    await this.nodes.update({ id }, { roomId });
+    if (node.roomId !== roomId) {
+      const keys = deviceResources(db, 'nodeId', id); // before the trigger detaches the devices
+      db.prepare("UPDATE nodes SET roomId = ?, updatedAt = datetime('now') WHERE id = ?").run(
+        roomId,
+        id,
+      );
+      this.invalidation.invalidate(keys);
+    }
     return this.nodes.findOneOrFail({ where: { id }, relations: { room: true } });
   }
 

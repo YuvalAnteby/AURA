@@ -30,6 +30,8 @@ SQLite through TypeORM and `better-sqlite3`, in WAL mode. `synchronize` is off: 
 
 To change the schema: edit the entity, run `npm run dev` once so your local DB is up to date, then `npm run migration:generate -- src/db/migrations/<Name>`, and add the new class to `src/db/migrations/index.ts`.
 
+All queries share one connection, so whatever another request writes while a TypeORM transaction is open is rolled back with it. Don't use `dataSource.transaction()`, and pass `{ transaction: false }` to `save()`. When a write depends on a check, or takes several statements, run them without an `await` in between on the connection from `sqliteConnection()` (`src/db/sqlite.ts`), inside its `transaction()` if there is more than one write.
+
 ### Rebuilding tables
 
 TypeORM changes most SQLite tables by copying them to a new one. It does not understand the triggers and expression indexes from the `Remotes` migration, so a generated migration that rebuilds `nodes`, `devices` or `buttons` fails until you edit it. In both `up` and `down`:
