@@ -6,7 +6,7 @@
 
 JSON in and out, camelCase fields, dates as ISO 8601 strings. No auth in the app: the Pi is only reachable through Tailscale (issue #3).
 
-Errors use Nest's shape: `{ "statusCode": 404, "message": "Room 7 not found", "error": "Not Found" }`. For a 400 from an invalid request body, `message` is a list of the failed validations; otherwise it is one string. Some errors also carry a machine-readable `code`, listed with the requests that return them: `{ "statusCode": 409, "message": "Node esp-a1b2c3 is offline", "error": "Conflict", "code": "NODE_OFFLINE" }`.
+Errors use Nest's shape: `{ "statusCode": 404, "message": "Room 7 not found", "error": "Not Found" }`. For a 400 without a `code` from an invalid request body, `message` is a list of the failed validations; in every other error it is one string. Some errors also carry a machine-readable `code`, listed with the requests that return them: `{ "statusCode": 409, "message": "Node esp-a1b2c3 is offline", "error": "Conflict", "code": "NODE_OFFLINE" }`.
 
 A `404` for an unknown room, node, device or button carries `ROOM_NOT_FOUND`, `NODE_NOT_FOUND`, `DEVICE_NOT_FOUND` or `BUTTON_NOT_FOUND`. A non-numeric room, device or button id is a `400`.
 
@@ -347,7 +347,7 @@ GET    /jobs/7c1d2e3f-…                                               "cancell
 
 ### Errors
 
-Nothing is queued when a request is refused. The checks run in this order: the shape of all steps, then each button in turn (it exists, its device has a node, it is learned), then the size of every group, then whether every group's node is available. A sequence's errors name in `stepIndex` the first step that cannot be run, where one step is to blame; for size and node errors that is the group's first button.
+Nothing is queued when a request is refused. The checks run in this order: the shape of all steps, then each button in turn (it exists, its device has a node, it is learned), then the size of every group, then whether every group's node is available, and last, without a leading delay, whether the first group's node has room in its queue. A sequence's errors name in `stepIndex` the first step that cannot be run, where one step is to blame; for size and node errors that is the group's first button.
 
 ```json
 { "statusCode": 409, "message": "Button 12 has no learned signal", "error": "Conflict", "code": "BUTTON_NOT_LEARNED", "stepIndex": 2 }
