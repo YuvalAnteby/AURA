@@ -3,9 +3,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { sqliteConnection, type SqliteConnection } from '../db/sqlite.js';
 import { codedError, notFound } from '../http/error-response.js';
+import { JobInvalidation } from '../jobs/job-invalidation.service.js';
 import { Room } from '../rooms/room.entity.js';
 import { BUTTON_TEMPLATES } from './button-templates.js';
 import { ButtonsService } from './buttons.service.js';
+import { deviceResources } from './device-resources.js';
 import { Device } from './device.entity.js';
 import type { CreateDeviceDto, DeviceDetails, UpdateDeviceDto } from './devices.dto.js';
 import { uniqueName } from './unique-name.js';
@@ -45,16 +47,18 @@ function checkRoute(db: SqliteConnection, roomId: number, nodeId: string | null)
 @Injectable()
 export class DevicesService {
   /**
-   * Takes the repositories.
+   * Takes the repositories and the services.
    *
    * @param devices The devices.
    * @param rooms The rooms they are in.
    * @param buttons Lists the buttons of a device.
+   * @param invalidation Told when a device changes its node.
    */
   constructor(
     @InjectRepository(Device) private readonly devices: Repository<Device>,
     @InjectRepository(Room) private readonly rooms: Repository<Room>,
     private readonly buttons: ButtonsService,
+    private readonly invalidation: JobInvalidation,
   ) {}
 
   /**
@@ -120,8 +124,9 @@ export class DevicesService {
   }
 
   /**
-   * Changes a device. Moving it to another room without naming a node leaves it without one. A body
-   * that changes nothing writes nothing, so `updatedAt` stays.
+   * Changes a device. Moving it to another room without naming a node leaves it without one. If its
+   * node changes, jobs waiting to use it are cancelled. A body that changes nothing writes nothing,
+   * so `updatedAt` stays.
    *
    * @param id Device ID.
    * @param dto The validated body.
@@ -151,6 +156,9 @@ export class DevicesService {
        WHERE id = ? AND (roomId, nodeId, name, description, type) IS NOT (?, ?, ?, ?, ?)`,
     );
     uniqueName('devices_room_name', taken(name), () => update.run(...values, id, ...values));
+    if (nodeId !== current.nodeId) {
+      this.invalidation.invalidate(deviceResources(db, 'id', id));
+    }
     return this.get(id);
   }
 }

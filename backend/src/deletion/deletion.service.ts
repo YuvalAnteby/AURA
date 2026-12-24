@@ -1,12 +1,14 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { sqliteConnection } from '../db/sqlite.js';
+import { sqliteConnection, type SqliteConnection } from '../db/sqlite.js';
+import { deviceResources } from '../devices/device-resources.js';
 import { codedError, notFound } from '../http/error-response.js';
+import { buttonKey, JobInvalidation } from '../jobs/job-invalidation.service.js';
 import type { DeletionCounts } from './deletion.dto.js';
 
 /**
- * Per table: how the API calls a row, which count makes deleting it need confirmation, and the query
- * for its name and counts. The query returns no row for an unknown ID.
+ * Per table: how the API calls a row, which count makes deleting it need confirmation, the query for
+ * its name and counts (no row for an unknown ID), and the resource keys that go with it.
  */
 const TARGETS = {
   rooms: {
@@ -19,6 +21,7 @@ const TARGETS = {
       LEFT JOIN devices ON devices.roomId = rooms.id
       LEFT JOIN buttons ON buttons.deviceId = devices.id
       WHERE rooms.id = ? GROUP BY rooms.id`,
+    resources: (db: SqliteConnection, id: number) => deviceResources(db, 'roomId', id),
   },
   devices: {
     kind: 'Device',
@@ -28,6 +31,7 @@ const TARGETS = {
       FROM devices
       LEFT JOIN buttons ON buttons.deviceId = devices.id
       WHERE devices.id = ? GROUP BY devices.id`,
+    resources: (db: SqliteConnection, id: number) => deviceResources(db, 'id', id),
   },
   buttons: {
     kind: 'Button',
@@ -35,6 +39,7 @@ const TARGETS = {
     sql: `SELECT name, 0 AS devices, 1 AS buttons, signal IS NOT NULL AS learnedSignals,
         0 AS nodesToUnassign
       FROM buttons WHERE id = ?`,
+    resources: (_db: SqliteConnection, id: number) => [buttonKey(id)],
   },
 } as const;
 
@@ -77,15 +82,19 @@ function warning(table: Table, name: string, counts: DeletionCounts): string {
 @Injectable()
 export class DeletionService {
   /**
-   * Takes the database.
+   * Takes the database and the hook.
    *
    * @param dataSource The app's data source.
+   * @param invalidation Told what each deletion removed.
    */
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly invalidation: JobInvalidation,
+  ) {}
 
   /**
    * Deletes a row and, through the foreign keys, everything that belongs to it. A room's nodes stay
-   * and become unassigned.
+   * and become unassigned. Jobs waiting to use what was deleted are cancelled.
    *
    * @param table The row's table.
    * @param id Its ID.
@@ -97,8 +106,8 @@ export class DeletionService {
    */
   async remove(table: Table, id: number, confirmed: boolean): Promise<void> {
     const db = await sqliteConnection(this.dataSource);
-    // No await below, so nothing changes between counting, deciding and deleting.
-    const { kind, guardedBy, sql } = TARGETS[table];
+    // No await below, so nothing changes between counting, deciding, deleting and invalidating.
+    const { kind, guardedBy, sql, resources } = TARGETS[table];
     const row = db.prepare<DeletionCounts & { name: string }>(sql).get(id);
     if (!row) throw notFound(kind, id);
     const { name, ...counts } = row;
@@ -106,6 +115,8 @@ export class DeletionService {
       const message = warning(table, name, counts);
       throw codedError(HttpStatus.CONFLICT, 'CONFIRMATION_REQUIRED', message, { counts });
     }
+    const keys = resources(db, id); // before the cascade removes the rows
     db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
+    this.invalidation.invalidate(keys);
   }
 }
