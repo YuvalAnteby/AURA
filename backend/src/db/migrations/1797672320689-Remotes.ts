@@ -37,6 +37,8 @@ export class Remotes1797672320689 implements MigrationInterface {
         CONSTRAINT "button_signal" CHECK (signal IS NULL OR (json_valid(signal) AND json_type(signal) = 'object')),
         CONSTRAINT "button_name" CHECK (trim(name, char(9,10,11,12,13,32,160)) <> ''),
         CONSTRAINT "FK_119de9682458771a3c3236bd33e" FOREIGN KEY ("deviceId") REFERENCES "devices" ("id") ON DELETE CASCADE ON UPDATE NO ACTION)`);
+    // TypeORM cannot see these expression indexes or the triggers below. A later migration that
+    // rebuilds nodes, devices or buttons must follow "Rebuilding tables" in backend/README.md.
     const normalized = 'trim(name, char(9,10,11,12,13,32,160)) COLLATE NOCASE';
     await queryRunner.query(
       `CREATE UNIQUE INDEX devices_room_name ON devices(roomId, ${normalized})`,
