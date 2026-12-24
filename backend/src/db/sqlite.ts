@@ -5,7 +5,7 @@ import type { DataSource } from 'typeorm';
  *
  * @typeParam Row Shape of a result row.
  */
-export interface SqliteStatement<Row> {
+interface SqliteStatement<Row> {
   /**
    * Runs a query.
    *

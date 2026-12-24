@@ -8,6 +8,8 @@ JSON in and out, camelCase fields, dates as ISO 8601 strings. No auth in the app
 
 Errors use Nest's shape: `{ "statusCode": 404, "message": "Room 7 not found", "error": "Not Found" }`. For a 400 from an invalid request body, `message` is a list of the failed validations; otherwise it is one string. Some errors also carry a machine-readable `code`, listed with the requests that return them: `{ "statusCode": 409, "message": "Node esp-a1b2c3 is offline", "error": "Conflict", "code": "NODE_OFFLINE" }`.
 
+A `404` for an unknown room, node, device or button carries `ROOM_NOT_FOUND`, `NODE_NOT_FOUND`, `DEVICE_NOT_FOUND` or `BUTTON_NOT_FOUND`. A non-numeric room, device or button id is a `400`.
+
 ## Health
 
 `GET /health` → `200 { "status": "ok", "mqtt": "connected" | "disconnected" }`
@@ -25,7 +27,7 @@ A room is how people (and later the LLM) refer to a node: "the living room".
 | `GET /rooms` | | `200` rooms, sorted by name | |
 | `POST /rooms` | `{ "name", "description"? }` | `201` the room | `400` invalid, `409` name taken |
 | `PATCH /rooms/:id` | `{ "name"?, "description"? }` | `200` the room | `400`, `404`, `409` |
-| `DELETE /rooms/:id` | | `204`; its nodes become unassigned | `404`, `409` room contains devices |
+| `DELETE /rooms/:id` | | `204`; its devices and buttons are deleted and its nodes become unassigned | `404`, `409` `CONFIRMATION_REQUIRED` if it has devices ([confirming](#confirming-deletions)) |
 
 - `name`: required on create, trimmed, 1–50 characters, unique.
 - `description`: optional, trimmed, up to 500 characters, `null` clears it.
@@ -52,9 +54,105 @@ Nodes are the ESP IR units. They are created automatically the first time they c
 | `GET /nodes` | | `200` nodes with their room (or `null`), sorted by id | |
 | `PATCH /nodes/:id` | `{ "roomId": number \| null }` | `200` the node | `404` unknown node, `400` unknown room / missing or invalid `roomId` |
 
+Moving a node to another room, or unassigning it, leaves the devices it served without a node (`nodeId: null`) and ends their waiting jobs as `INVALIDATED`. Naming the room it is already in changes nothing.
+
 `online` and `lastSeenAt` come from the node's MQTT status; `lastSeenAt` is the time of its last status change.
 
 When the backend loses the broker, every node turns `online: false` at once, with `lastSeenAt` unchanged. The live ones come back on reconnect. A backend that starts while the broker is unreachable shows the last stored values until it first connects.
+
+## Devices
+
+A device is an appliance in a room. Its `nodeId` is the node that sends its IR signals, or `null`.
+
+```json
+{
+  "id": 1,
+  "roomId": 1,
+  "nodeId": "esp-a1b2c3",
+  "name": "TV",
+  "description": null,
+  "type": "TV",
+  "createdAt": "2026-12-24T10:00:00.000Z",
+  "updatedAt": "2026-12-24T10:00:00.000Z",
+  "buttons": [
+    {
+      "id": 1,
+      "deviceId": 1,
+      "name": "Power",
+      "description": "Turns the TV on or off",
+      "isLearned": false,
+      "learnedAt": null,
+      "createdAt": "2026-12-24T10:00:00.000Z",
+      "updatedAt": "2026-12-24T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+| Request | Body | Success | Errors |
+|---|---|---|---|
+| `GET /devices?roomId=` | | `200` devices without `buttons`, sorted by name, then id; `roomId` is optional | `400` non-numeric `roomId`, `404` unknown room |
+| `POST /devices` | `{ "roomId", "name", "type", "nodeId"?, "description"?, "useTemplate"? }` | `201` the device with `buttons` | `400`, `404`, `409` name taken |
+| `GET /devices/:id` | | `200` the device with `buttons` in the order they were added | `404` |
+| `PATCH /devices/:id` | `{ "roomId"?, "name"?, "type"?, "nodeId"?, "description"? }` | `200` the device with `buttons` | `400`, `404`, `409` name taken |
+| `DELETE /devices/:id` | | `204`; its buttons are deleted | `404`, `409` `CONFIRMATION_REQUIRED` if it has buttons ([confirming](#confirming-deletions)) |
+
+- `name`: required on create, trimmed, 1–50 characters, unique within its room ignoring case. Only ASCII letters are matched that way: `TV` and `tv` clash, `Été` and `été` don't.
+- `type`: required on create; `TV`, `AC`, `SPEAKER`, `FAN` or `OTHER`.
+- `description`: optional, trimmed, up to 500 characters, `null` clears it.
+- `nodeId`: a node assigned to the device's room, online or not; `null` for none. A `PATCH` that changes `roomId` without naming a `nodeId` sets it to `null`.
+- `useTemplate`: optional boolean, only on create. `true` adds the type's buttons below, unlearned. They are ordinary buttons afterwards.
+- `buttons` can't be set here; unknown fields are rejected with `400`.
+- A `404` can be for the device, or for the `roomId` or `nodeId` in the body; the `code` says which. A node that exists but isn't in the room is a `400` `NODE_NOT_IN_ROOM`.
+- A change of `nodeId` ends the device's waiting jobs as `INVALIDATED`.
+
+| `type` | Template buttons, in order |
+|---|---|
+| `SPEAKER` | Power, Volume up, Volume down, Mute |
+| `TV` | Power, Volume up, Volume down, Mute, Channel up, Channel down, Input |
+| `FAN` | Power, Speed, Oscillation |
+| `AC`, `OTHER` | none |
+
+Each comes with a short `description`, such as "Turns the TV on or off".
+
+## Buttons
+
+A button is one action of a device's remote, shaped as in the example above. It is created unlearned; learning (not available yet) will store its IR signal and set `isLearned` and `learnedAt`. The signal itself is never returned.
+
+| Request | Body | Success | Errors |
+|---|---|---|---|
+| `GET /devices/:id/buttons` | | `200` buttons in the order they were added | `404` unknown device |
+| `POST /devices/:id/buttons` | `{ "name", "description"? }` | `201` the button | `400`, `404` unknown device, `409` name taken |
+| `GET /buttons/:id` | | `200` the button | `404` |
+| `PATCH /buttons/:id` | `{ "name"?, "description"? }` | `200` the button; a learned signal is kept | `400`, `404`, `409` name taken |
+| `DELETE /buttons/:id` | | `204` | `404`, `409` `CONFIRMATION_REQUIRED` if it is learned ([confirming](#confirming-deletions)) |
+
+- `name` and `description`: as for devices; the name is unique within its device.
+- Unknown fields, including `signal`, `learnedAt`, `isLearned` and `deviceId`, are rejected with `400`.
+
+## Confirming deletions
+
+A deletion that would lose more than the thing itself, or a learned signal, is first refused:
+
+| `DELETE` of | Needs confirmation if |
+|---|---|
+| a room | it has devices |
+| a device | it has buttons |
+| a button | it is learned |
+
+```json
+{
+  "statusCode": 409,
+  "message": "Deleting room \"Den\" will permanently delete 2 devices and 7 buttons, including 3 learned signals. 1 node will be unassigned.",
+  "error": "Conflict",
+  "code": "CONFIRMATION_REQUIRED",
+  "counts": { "devices": 2, "buttons": 7, "learnedSignals": 3, "nodesToUnassign": 1 }
+}
+```
+
+Nothing has changed at this point. Show `message` as the warning and, if the user agrees, repeat the request with `?confirm=true` (no other value counts). `counts` include the thing being deleted; `nodesToUnassign` is `0` except for rooms.
+
+Deletions can't be undone. Each one, confirmed or not needing it, ends the waiting jobs that use what was deleted as `INVALIDATED`; a job that is already running finishes.
 
 ## Jobs
 
@@ -106,7 +204,7 @@ A job is one command for one node: `send` IR, or `learn` a signal. Each node run
 | `SHUTDOWN` | `failed` | The backend shut down | `true` if it was running |
 | `NO_REPLY` | `timed_out` | The node did not answer in time | `true` |
 | `CANCELLED` | `cancelled` | `DELETE /jobs/:id` | `false` |
-| `INVALIDATED` | `cancelled` | What it was built from changed before it was sent | `false` |
+| `INVALIDATED` | `cancelled` | Before it was sent, what it was built from was deleted or its device changed node | `false` |
 
 Requests that create a job can be refused, and then no job exists. These errors become reachable with the send and learn requests:
 

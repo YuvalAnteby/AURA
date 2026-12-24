@@ -6,7 +6,6 @@ import { sqliteConnection } from '../db/sqlite.js';
 import { deviceResources } from '../devices/device-resources.js';
 import { notFound } from '../http/error-response.js';
 import { JobInvalidation } from '../jobs/job-invalidation.service.js';
-import { Room } from '../rooms/room.entity.js';
 import { Node } from './node.entity.js';
 import type { NodeStatus } from './nodes.dto.js';
 
@@ -22,15 +21,13 @@ export class NodesService {
   private writes: Promise<unknown> = Promise.resolve();
 
   /**
-   * Takes the repositories and the hook.
+   * Takes the repository and the hook.
    *
    * @param nodes The nodes.
-   * @param rooms The rooms they can be in.
    * @param invalidation Told when a node leaves its room.
    */
   constructor(
     @InjectRepository(Node) private readonly nodes: Repository<Node>,
-    @InjectRepository(Room) private readonly rooms: Repository<Room>,
     private readonly invalidation: JobInvalidation,
   ) {}
 
@@ -49,7 +46,7 @@ export class NodesService {
    * @throws {BadRequestException} For an unknown room.
    */
   async assignRoom(id: string, roomId: number | null): Promise<Node> {
-    const db = await sqliteConnection(this.rooms.manager.dataSource);
+    const db = await sqliteConnection(this.nodes.manager.dataSource);
     // No await until the jobs are cancelled, so nothing changes in between.
     const node = db
       .prepare<{ roomId: number | null }>('SELECT roomId FROM nodes WHERE id = ?')

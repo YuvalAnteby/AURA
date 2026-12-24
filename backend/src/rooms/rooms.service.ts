@@ -17,6 +17,15 @@ export class RoomsService {
     return this.save(this.rooms.create(dto));
   }
 
+  /**
+   * Renames or describes a room.
+   *
+   * @param id Room ID.
+   * @param dto The validated body.
+   * @returns The stored room.
+   * @throws 404 `ROOM_NOT_FOUND` for an unknown ID.
+   * @throws {ConflictException} If the name is taken.
+   */
   async update(id: number, dto: UpdateRoomDto): Promise<Room> {
     const room = await this.rooms.findOneBy({ id });
     if (!room) throw notFound('Room', id);
