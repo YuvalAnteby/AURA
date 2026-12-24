@@ -9,7 +9,7 @@ import { ButtonsService } from '../devices/buttons.service.js';
 import type { ButtonResponse } from '../devices/devices.dto.js';
 import { codedError, notFound } from '../http/error-response.js';
 import { buttonKey, deviceKey, JobInvalidation } from '../jobs/job-invalidation.service.js';
-import { isIrSignal, type IrSignal } from '../jobs/job.js';
+import { checkCommand, isIrSignal, type IrSignal, type SendCommand } from '../jobs/job.js';
 import { JobsService, type JobOutcome } from '../jobs/jobs.service.js';
 import {
   LearningSession,
@@ -146,7 +146,7 @@ export class LearningService implements OnModuleDestroy {
     const { session } = record;
     const { job, outcome } = this.jobs.submit({
       nodeId: session.nodeId,
-      command: { type: 'send', steps: [{ ir: signal }] },
+      command: testCommand(signal),
       resources: resourcesOf(record),
     });
     clearTimeout(record.timer);
@@ -289,7 +289,7 @@ export class LearningService implements OnModuleDestroy {
     if (!this.awaitsOutcome(record, 'queued', 'dispatched')) return;
     if (job.status !== 'completed') {
       this.end(record, 'failed', job.errorCode);
-    } else if (!isIrSignal(signal)) {
+    } else if (!isIrSignal(signal) || checkCommand(testCommand(signal)) !== null) {
       const { id, nodeId } = record.session;
       this.logger.warn(`Node ${nodeId} sent an invalid signal for learning session ${id}`);
       this.end(record, 'failed', 'INVALID_SIGNAL');
@@ -388,6 +388,16 @@ function sessionKey(id: string): string {
  */
 function resourcesOf({ session, deviceId }: SessionRecord): string[] {
   return [buttonKey(session.buttonId), deviceKey(deviceId), sessionKey(session.id)];
+}
+
+/**
+ * Builds the command that tests a signal.
+ *
+ * @param ir The signal.
+ * @returns A send of it alone.
+ */
+function testCommand(ir: IrSignal): SendCommand {
+  return { type: 'send', steps: [{ ir }] };
 }
 
 /**

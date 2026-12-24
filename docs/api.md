@@ -199,7 +199,7 @@ Learning captures a signal from the appliance's physical remote. The node listen
 | `queued` | `dispatched` | The learn command is sent | |
 | `queued` | `failed` | The capture job ended without being sent | `EXPIRED`, `NODE_OFFLINE`, `MQTT_DISCONNECTED`, or `CANCELLED` by `DELETE /jobs/:id` |
 | `dispatched` | `ready` | The node captured a signal | |
-| `dispatched` | `failed` | The node captured something that is no valid signal | `INVALID_SIGNAL` |
+| `dispatched` | `failed` | The node captured something that is no valid signal, or one too large to send back | `INVALID_SIGNAL` |
 | `dispatched` | `failed` | The capture job failed | that of the [job](#jobs), such as `LEARN_TIMEOUT` or `NODE_BUSY` |
 | `ready` | `testing` | A test was accepted | |
 | `testing` | `ready` | The test job ended, in any way; `lastTest` tells how | |
@@ -218,7 +218,7 @@ Learning captures a signal from the appliance's physical remote. The node listen
 
 ### Testing and confirming
 
-The backend checks only the form of a captured signal. The node may still reject its protocol (`lastTest.errorCode` is `COMMAND_INVALID`), and a `completed` test means that the node sent the signal, not that the appliance reacted. Test before confirming, and ask the user what happened.
+The backend checks only the form of a captured signal and that it fits in a command (8160 bytes); otherwise the session fails as `INVALID_SIGNAL`. The node may still reject its protocol (`lastTest.errorCode` is `COMMAND_INVALID`), and a `completed` test means that the node sent the signal, not that the appliance reacted. Test before confirming, and ask the user what happened.
 
 Confirming replaces the button's earlier signal for good. It works while the node is offline. If storing fails (`500`), the session stays `ready` and can be confirmed again.
 
@@ -232,7 +232,6 @@ Confirming replaces the button's earlier signal for good. It works while the nod
 | `409` | `NODE_UNASSIGNED` | The button's device has no node | learn |
 | `409` | `MQTT_DISCONNECTED`, `NODE_OFFLINE` | As for [jobs](#jobs) | learn, test |
 | `429` | `QUEUE_FULL` | As for jobs. The button's own waiting capture counts too: discard that session first | learn, test |
-| `400` | `INVALID_COMMAND` | The captured signal carries extra fields that make its command too large; the firmware sends none | test |
 | `409` | `TEST_IN_PROGRESS` | The session is being tested | test, confirm |
 | `409` | `SESSION_NOT_READY` | The session has no signal to use: it is `queued`, `dispatched` or final | test, confirm |
 | `409` | `SESSION_FINISHED` | The session is already final | discard |
