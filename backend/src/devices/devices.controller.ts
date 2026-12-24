@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiConflictResponse,
@@ -8,6 +19,8 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
+import { ApiDeletion } from '../deletion/api-deletion.js';
+import { DeletionService } from '../deletion/deletion.service.js';
 import { ErrorResponse } from '../http/error-response.js';
 import { CreateButtonDto } from './buttons.dto.js';
 import { ButtonsService } from './buttons.service.js';
@@ -32,10 +45,12 @@ export class DevicesController {
    *
    * @param devices Manages the devices.
    * @param buttons Manages their buttons.
+   * @param deletion Deletes devices.
    */
   constructor(
     private readonly devices: DevicesService,
     private readonly buttons: ButtonsService,
+    private readonly deletion: DeletionService,
   ) {}
 
   /**
@@ -100,6 +115,21 @@ export class DevicesController {
   @ApiConflictResponse(NAME_TAKEN)
   update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateDeviceDto) {
     return this.devices.update(id, dto);
+  }
+
+  /**
+   * Deletes a device.
+   *
+   * @param id Device ID.
+   * @param confirm `true` to delete its buttons too.
+   * @returns Resolves once deleted.
+   * @throws 404 or 409, as {@link DeletionService.remove}.
+   */
+  @Delete(':id')
+  @HttpCode(204)
+  @ApiDeletion('Deleted with its buttons')
+  remove(@Param('id', ParseIntPipe) id: number, @Query('confirm') confirm?: string) {
+    return this.deletion.remove('devices', id, confirm === 'true');
   }
 
   /**

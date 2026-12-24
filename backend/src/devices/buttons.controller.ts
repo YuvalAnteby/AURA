@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiConflictResponse,
@@ -6,6 +16,8 @@ import {
   ApiOkResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { ApiDeletion } from '../deletion/api-deletion.js';
+import { DeletionService } from '../deletion/deletion.service.js';
 import { ErrorResponse } from '../http/error-response.js';
 import { UpdateButtonDto } from './buttons.dto.js';
 import { ButtonsService } from './buttons.service.js';
@@ -13,16 +25,20 @@ import { ButtonResponse } from './devices.dto.js';
 
 const NOT_FOUND = { type: ErrorResponse, description: 'Unknown button' };
 
-/** Reads and renames single buttons. They are added through their device. */
+/** Reads, renames and deletes single buttons. They are added through their device. */
 @ApiTags('buttons')
 @Controller('buttons')
 export class ButtonsController {
   /**
-   * Takes the button service.
+   * Takes the services.
    *
    * @param buttons Manages the buttons.
+   * @param deletion Deletes them.
    */
-  constructor(private readonly buttons: ButtonsService) {}
+  constructor(
+    private readonly buttons: ButtonsService,
+    private readonly deletion: DeletionService,
+  ) {}
 
   /**
    * Looks a button up.
@@ -54,5 +70,20 @@ export class ButtonsController {
   @ApiConflictResponse({ type: ErrorResponse, description: 'Name already taken' })
   update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateButtonDto) {
     return this.buttons.update(id, dto);
+  }
+
+  /**
+   * Deletes a button.
+   *
+   * @param id Button ID.
+   * @param confirm `true` to delete a learned button.
+   * @returns Resolves once deleted.
+   * @throws 404 or 409, as {@link DeletionService.remove}.
+   */
+  @Delete(':id')
+  @HttpCode(204)
+  @ApiDeletion('Deleted')
+  remove(@Param('id', ParseIntPipe) id: number, @Query('confirm') confirm?: string) {
+    return this.deletion.remove('buttons', id, confirm === 'true');
   }
 }
