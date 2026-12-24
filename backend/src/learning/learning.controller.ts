@@ -10,6 +10,7 @@ import {
   ApiTags,
   ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
+import { ButtonResponse } from '../devices/devices.dto.js';
 import { ErrorResponse } from '../http/error-response.js';
 import { LearnAccepted, LearningSession, TestAccepted } from './learning.dto.js';
 import { LearningService } from './learning.service.js';
@@ -87,6 +88,26 @@ export class LearningController {
   @ApiTooManyRequestsResponse(QUEUE_FULL)
   test(@Param('id') id: string): TestAccepted {
     return this.learning.test(id);
+  }
+
+  /**
+   * Stores the captured signal on the button.
+   *
+   * @param id Session ID.
+   * @returns The button as stored.
+   * @throws 404 or 409, as {@link LearningService.confirm}.
+   */
+  @Post('learning-sessions/:id/confirm')
+  @HttpCode(200)
+  @ApiParam(ID_PARAM)
+  @ApiOkResponse({ type: ButtonResponse })
+  @ApiNotFoundResponse({ type: ErrorResponse, description: 'Unknown session or button' })
+  @ApiConflictResponse({
+    type: ErrorResponse,
+    description: 'SESSION_NOT_READY, TEST_IN_PROGRESS or ROUTE_CHANGED',
+  })
+  confirm(@Param('id') id: string): Promise<ButtonResponse> {
+    return this.learning.confirm(id);
   }
 
   /**

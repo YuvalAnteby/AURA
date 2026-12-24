@@ -54,7 +54,7 @@ Nodes are the ESP IR units. They are created automatically the first time they c
 | `GET /nodes` | | `200` nodes with their room (or `null`), sorted by id | |
 | `PATCH /nodes/:id` | `{ "roomId": number \| null }` | `200` the node | `404` unknown node, `400` unknown room / missing or invalid `roomId` |
 
-Moving a node to another room, or unassigning it, leaves the devices it served without a node (`nodeId: null`) and ends their waiting jobs as `INVALIDATED`. Naming the room it is already in changes nothing.
+Moving a node to another room, or unassigning it, leaves the devices it served without a node (`nodeId: null`), ends their waiting jobs as `INVALIDATED` and ends the open [learning sessions](#learning-a-button) of their buttons as `invalidated`. Naming the room it is already in changes nothing.
 
 `online` and `lastSeenAt` come from the node's MQTT status; `lastSeenAt` is the time of its last status change.
 
@@ -104,7 +104,7 @@ A device is an appliance in a room. Its `nodeId` is the node that sends its IR s
 - `useTemplate`: optional boolean, only on create. `true` adds the type's buttons below, unlearned. They are ordinary buttons afterwards.
 - `buttons` can't be set here; unknown fields are rejected with `400`.
 - A `404` can be for the device, or for the `roomId` or `nodeId` in the body; the `code` says which. A node that exists but isn't in the room is a `400` `NODE_NOT_IN_ROOM`.
-- A change of `nodeId` ends the device's waiting jobs as `INVALIDATED`.
+- A change of `nodeId` ends the device's waiting jobs as `INVALIDATED` and the open learning sessions of its buttons as `invalidated`.
 
 | `type` | Template buttons, in order |
 |---|---|
@@ -117,7 +117,7 @@ Each comes with a short `description`, such as "Turns the TV on or off".
 
 ## Buttons
 
-A button is one action of a device's remote, shaped as in the example above. It is created unlearned; learning (not available yet) will store its IR signal and set `isLearned` and `learnedAt`. The signal itself is never returned.
+A button is one action of a device's remote, shaped as in the example above. It is created unlearned; [learning](#learning-a-button) stores its IR signal and sets `isLearned` and `learnedAt`. The signal itself is never returned.
 
 | Request | Body | Success | Errors |
 |---|---|---|---|
@@ -152,11 +152,108 @@ A deletion that would lose more than the thing itself, or a learned signal, is f
 
 Nothing has changed at this point. Show `message` as the warning and, if the user agrees, repeat the request with `?confirm=true` (no other value counts). `counts` include the device or button being deleted; a room itself is not counted. `nodesToUnassign` is `0` except for rooms.
 
-Deletions can't be undone. Each one, confirmed or not needing it, ends the waiting jobs that use what was deleted as `INVALIDATED`; a job that is already running finishes.
+Deletions can't be undone. Each one, confirmed or not needing it, ends the waiting jobs that use what was deleted as `INVALIDATED` and the open learning sessions of deleted buttons as `invalidated`; a job that is already running finishes.
+
+## Learning a button
+
+Learning captures a signal from the appliance's physical remote. The node listens, the backend holds what it captured in memory, the user can test it on the appliance, and only a confirmation stores it on the button. The signal itself is never returned, over REST or SSE.
+
+| Request | Body | Success | Errors |
+|---|---|---|---|
+| `POST /buttons/:id/learn` | | `202` `{ "sessionId", "jobId" }` | `400`, `404`, `409`, `429` |
+| `GET /learning-sessions/:id` | | `200` the session | `404` |
+| `POST /learning-sessions/:id/test` | | `202` `{ "jobId" }`; the node sends the captured signal once | `404`, `409`, `429` |
+| `POST /learning-sessions/:id/confirm` | | `200` the button, now learned | `404`, `409` |
+| `DELETE /learning-sessions/:id` | | `204`; the session is `discarded` | `404`, `409` |
+
+```json
+{
+  "id": "0b6c1f0e-9b7d-4e55-8a11-0c6f2d9e4b10",
+  "buttonId": 12,
+  "nodeId": "esp-a1b2c3",
+  "status": "ready",
+  "errorCode": null,
+  "jobId": "3f0e1c2a-9b7d-4e55-8a11-0c6f2d9e4b10",
+  "dispatchedAt": "2026-12-24T10:00:00.100Z",
+  "expiresAt": "2026-12-24T10:05:04.000Z",
+  "lastTest": null,
+  "createdAt": "2026-12-24T10:00:00.000Z",
+  "finishedAt": null
+}
+```
+
+- `jobId`: the session's newest [job](#jobs), first the capture, then each test.
+- `dispatchedAt`: when the learn command was sent. It means "press the button now"; the node does not acknowledge that it is listening. It listens for 15 s.
+- `expiresAt`: set only while `ready`.
+- `lastTest`: the job of the last finished test, or `null`.
+- `errorCode`: set only when `failed`. `finishedAt`: set in every final state.
+
+### States
+
+`queued`, `dispatched`, `ready` and `testing` are open. The others are final: the captured signal is dropped, and the session stays readable for `JOB_RETENTION_MS` (10 minutes), then it is a `404`.
+
+| From | To | When | `errorCode` |
+|---|---|---|---|
+| | `queued` | A learn was accepted while the node is busy | |
+| | `dispatched` | A learn was accepted while the node is free | |
+| `queued` | `dispatched` | The learn command is sent | |
+| `queued` | `failed` | The capture job ended without being sent | `EXPIRED`, `NODE_OFFLINE`, `MQTT_DISCONNECTED`, or `CANCELLED` by `DELETE /jobs/:id` |
+| `dispatched` | `ready` | The node captured a signal | |
+| `dispatched` | `failed` | The node captured something that is no valid signal | `INVALID_SIGNAL` |
+| `dispatched` | `failed` | The capture job failed | that of the [job](#jobs), such as `LEARN_TIMEOUT` or `NODE_BUSY` |
+| `ready` | `testing` | A test was accepted | |
+| `testing` | `ready` | The test job ended, in any way; `lastTest` tells how | |
+| `ready` | `confirmed` | The signal was stored | |
+| `ready` | `expired` | Not confirmed in time | |
+| any open | `discarded` | `DELETE /learning-sessions/:id` | |
+| any open | `superseded` | A newer learn of the same button was accepted | |
+| any open | `invalidated` | The button was deleted, or its device's node changed | |
+| `ready` | `invalidated` | A confirmation found the button gone or rerouted | |
+
+- **Expiry:** a `ready` session expires after `LEARNING_EXPIRY_MS` (5 minutes). A test suspends this, and the full time starts again when it ends. Reading the session does not extend it.
+- **One per button:** a button has at most one open session. A refused learn changes nothing.
+- **Waiting for the node:** a capture that was discarded or superseded after it was sent cannot be aborted. The node keeps listening, gets no other job until it answers (at most 20 s), and what it captures is dropped. A new session stays `queued` meanwhile, so ask the user to press the button only once it is `dispatched`. With more jobs ahead of it, it can fail as `EXPIRED`.
+- A `ready` session does not occupy its node: other jobs run.
+- Sessions are lost when the backend restarts. Stored signals are kept.
+
+### Testing and confirming
+
+The backend checks only the form of a captured signal. The node may still reject its protocol (`lastTest.errorCode` is `COMMAND_INVALID`), and a `completed` test means that the node sent the signal, not that the appliance reacted. Test before confirming, and ask the user what happened.
+
+Confirming replaces the button's earlier signal for good. It works while the node is offline. If storing fails (`500`), the session stays `ready` and can be confirmed again.
+
+### Errors
+
+| Status | `code` | When | Request |
+|---|---|---|---|
+| `400` | | Non-numeric button id | learn |
+| `404` | `BUTTON_NOT_FOUND` | Unknown button | learn, confirm |
+| `404` | `LEARNING_SESSION_NOT_FOUND` | Unknown session, past its retention, or from before a restart | session requests |
+| `409` | `NODE_UNASSIGNED` | The button's device has no node | learn |
+| `409` | `MQTT_DISCONNECTED`, `NODE_OFFLINE` | As for [jobs](#jobs) | learn, test |
+| `429` | `QUEUE_FULL` | As for jobs. The button's own waiting capture counts too: discard that session first | learn, test |
+| `400` | `INVALID_COMMAND` | The captured signal carries extra fields that make its command too large; the firmware sends none | test |
+| `409` | `TEST_IN_PROGRESS` | The session is being tested | test, confirm |
+| `409` | `SESSION_NOT_READY` | The session has no signal to use: it is `queued`, `dispatched` or final | test, confirm |
+| `409` | `SESSION_FINISHED` | The session is already final | discard |
+| `409` | `ROUTE_CHANGED` | The button no longer uses the node that captured: learn it again | confirm |
+
+### Walk-through
+
+```
+POST /buttons/12/learn                      202 {"sessionId":"0b6c1f0e-…","jobId":"3f0e1c2a-…"}
+GET  /learning-sessions/0b6c1f0e-…          "dispatched": ask the user to press the button now
+GET  /learning-sessions/0b6c1f0e-…          "ready": the node has captured it
+POST /learning-sessions/0b6c1f0e-…/test     202 {"jobId":"7a1d5b90-…"}
+GET  /learning-sessions/0b6c1f0e-…          "ready" again, with lastTest: ask whether it worked
+POST /learning-sessions/0b6c1f0e-…/confirm  200 the button, with "isLearned": true
+```
+
+Instead of polling, follow the `learning-session` [events](#events-sse).
 
 ## Jobs
 
-A job is one command for one node: `send` IR, or `learn` a signal. Each node runs one job at a time and the others wait in order; different nodes work in parallel. Jobs are kept in memory only. There is no endpoint to create one yet: the send and learn requests will.
+A job is one command for one node: `send` IR, or `learn` a signal. Each node runs one job at a time and the others wait in order; different nodes work in parallel. Jobs are kept in memory only. [Learning](#learning-a-button) creates them: `learn` for a capture, `send` for a test. There is no request to send a stored signal yet.
 
 ```json
 {
@@ -185,7 +282,7 @@ A job is one command for one node: `send` IR, or `learn` a signal. Each node run
 - Don't repeat a `COMMAND_FAILED` command automatically either: earlier steps of a sequence may have been emitted.
 - `reason`: the node's explanation for `COMMAND_FAILED` and `COMMAND_INVALID`, otherwise `null`.
 - `startedAt` is when the command was sent (`null` if it never was), `finishedAt` when the job ended.
-- A finished job stays readable for `JOB_RETENTION_MS` (10 minutes), then it is a `404`. So is every job from before a backend restart.
+- A finished job stays readable for `JOB_RETENTION_MS` (10 minutes), then it is a `404`. So is every job from before a backend restart. The same retention applies to finished learning sessions.
 
 `errorCode` is `null` for `queued`, `running` and `completed` jobs:
 
@@ -204,9 +301,9 @@ A job is one command for one node: `send` IR, or `learn` a signal. Each node run
 | `SHUTDOWN` | `failed` | The backend shut down | `true` if it was running |
 | `NO_REPLY` | `timed_out` | The node did not answer in time | `true` |
 | `CANCELLED` | `cancelled` | `DELETE /jobs/:id` | `false` |
-| `INVALIDATED` | `cancelled` | Before it was sent, what it was built from was deleted or its device changed node | `false` |
+| `INVALIDATED` | `cancelled` | Before it was sent, what it was built from was deleted or its device changed node, or its learning session was discarded or superseded | `false` |
 
-Requests that create a job can be refused, and then no job exists. These errors become reachable with the send and learn requests:
+Requests that create a job can be refused, and then no job exists:
 
 | Status | `code` | When |
 |---|---|---|
@@ -228,13 +325,18 @@ event: node
 id: 2
 data: {"id":"esp-a1b2c3","online":false,"lastSeenAt":"2026-12-24T09:58:00.000Z"}
 
+event: learning-session
+id: 3
+data: {"id":"0b6c1f0e-…","buttonId":12,"nodeId":"esp-a1b2c3","status":"ready","errorCode":null,"jobId":"3f0e1c2a-…","dispatchedAt":"2026-12-24T10:00:00.100Z","expiresAt":"2026-12-24T10:05:04.000Z","lastTest":null,"createdAt":"2026-12-24T10:00:00.000Z","finishedAt":null}
+
 : keep-alive
 ```
 
 - `job`: sent on every status change, with the same body as `GET /jobs/:id`.
 - `node`: sent when a node goes online or offline.
+- `learning-session`: sent once per transition of a [learning session](#states), with the same body as `GET /learning-sessions/:id`.
 - A `: keep-alive` comment arrives every 25 s. `EventSource` ignores it.
-- Nothing is replayed, and `id` only counts the events of one connection. After reconnecting, read the current state again (`GET /nodes`, `GET /jobs/:id`).
+- Nothing is replayed, and `id` only counts the events of one connection. After reconnecting, read the current state again (`GET /nodes`, `GET /jobs/:id`, `GET /learning-sessions/:id`).
 
 ## When dispatch resumes
 

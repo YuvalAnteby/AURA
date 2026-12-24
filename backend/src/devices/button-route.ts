@@ -1,7 +1,7 @@
 import type { SqliteConnection } from '../db/sqlite.js';
 
 /** Where a button's commands go. */
-export interface ButtonRoute {
+interface ButtonRoute {
   deviceId: number;
   /** Null while the device has no node. */
   nodeId: string | null;

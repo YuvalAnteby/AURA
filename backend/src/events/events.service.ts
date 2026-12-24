@@ -29,7 +29,8 @@ export class EventsService implements OnModuleDestroy {
   /**
    * Streams what happens from now on; nothing earlier is replayed.
    *
-   * @returns `job`, `node` and `learning-session` events and keep-alive comments, until the app shuts down.
+   * @returns `job`, `node` and `learning-session` events and keep-alive comments, until the app
+   *   shuts down.
    */
   stream(): Observable<MessageEvent> {
     return merge(

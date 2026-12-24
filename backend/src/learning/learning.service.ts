@@ -6,6 +6,7 @@ import { AppConfig } from '../config.js';
 import { sqliteConnection } from '../db/sqlite.js';
 import { buttonRoute } from '../devices/button-route.js';
 import { ButtonsService } from '../devices/buttons.service.js';
+import type { ButtonResponse } from '../devices/devices.dto.js';
 import { codedError, notFound } from '../http/error-response.js';
 import { buttonKey, deviceKey, JobInvalidation } from '../jobs/job-invalidation.service.js';
 import { isIrSignal, type IrSignal } from '../jobs/job.js';
@@ -34,8 +35,9 @@ interface SessionRecord {
 }
 
 /**
- * Captures signals from real remotes, in memory: a capture can be tested until it is discarded,
- * superseded, invalidated or expires. A button has at most one open session.
+ * Captures signals from real remotes. A capture is held in memory and can be tested until it is
+ * confirmed, discarded, superseded, invalidated or expired; only confirming stores it. A button has
+ * at most one open session.
  */
 @Injectable()
 export class LearningService implements OnModuleDestroy {
@@ -59,7 +61,7 @@ export class LearningService implements OnModuleDestroy {
     private readonly config: AppConfig,
     private readonly dataSource: DataSource,
     private readonly jobs: JobsService,
-    @Inject(ButtonsService) buttons: Pick<ButtonsService, 'get'>,
+    @Inject(ButtonsService) private readonly buttons: Pick<ButtonsService, 'get'>,
     private readonly invalidation: JobInvalidation,
   ) {
     invalidation.register((keys) => this.invalidate(keys));
@@ -153,11 +155,43 @@ export class LearningService implements OnModuleDestroy {
     session.expiresAt = null;
     this.emit(record);
     void outcome.then((result) => {
-      if (!this.isWaiting(record, 'testing')) return;
+      if (!this.awaitsOutcome(record, 'testing')) return;
       session.lastTest = result.job;
       this.becomeReady(record);
     });
     return { jobId: job.id };
+  }
+
+  /**
+   * Stores the captured signal on the button, replacing any earlier one for good. The node need not
+   * be online. A button that was deleted or rerouted since the capture invalidates the session.
+   *
+   * @param id Session ID.
+   * @returns The button as stored.
+   * @throws 404 `LEARNING_SESSION_NOT_FOUND` or `BUTTON_NOT_FOUND`, or 409 `TEST_IN_PROGRESS`,
+   *   `SESSION_NOT_READY` or `ROUTE_CHANGED`.
+   * @throws If the database write fails; the session stays ready then.
+   */
+  async confirm(id: string): Promise<ButtonResponse> {
+    const db = await sqliteConnection(this.dataSource);
+    // Synchronous to the end of the write, so no other request can come in between.
+    const { record, signal } = this.candidate(id);
+    const { buttonId, nodeId } = record.session;
+    const route = buttonRoute(db, buttonId);
+    if (route?.deviceId !== record.deviceId || route.nodeId !== nodeId) {
+      this.end(record, 'invalidated');
+      if (!route) throw notFound('Button', buttonId);
+      const message = `Button ${buttonId} no longer uses node ${nodeId}; learn it again`;
+      throw codedError(HttpStatus.CONFLICT, 'ROUTE_CHANGED', message);
+    }
+    // `learnedAt` keeps milliseconds, in the format TypeORM reads and writes.
+    db.prepare(
+      `UPDATE buttons SET signal = ?, learnedAt = strftime('%Y-%m-%d %H:%M:%f', 'now'),
+         updatedAt = datetime('now')
+       WHERE id = ?`,
+    ).run(JSON.stringify(signal), buttonId);
+    this.end(record, 'confirmed');
+    return this.buttons.get(buttonId);
   }
 
   /**
@@ -240,7 +274,7 @@ export class LearningService implements OnModuleDestroy {
    * @param statuses The states that wait for the job.
    * @returns True if the session is still kept and in one of them.
    */
-  private isWaiting(record: SessionRecord, ...statuses: LearningStatus[]): boolean {
+  private awaitsOutcome(record: SessionRecord, ...statuses: LearningStatus[]): boolean {
     const { id, status } = record.session;
     return this.records.get(id) === record && statuses.includes(status);
   }
@@ -252,7 +286,7 @@ export class LearningService implements OnModuleDestroy {
    * @param outcome How its capture job ended.
    */
   private captured(record: SessionRecord, { job, signal }: JobOutcome): void {
-    if (!this.isWaiting(record, 'queued', 'dispatched')) return;
+    if (!this.awaitsOutcome(record, 'queued', 'dispatched')) return;
     if (job.status !== 'completed') {
       this.end(record, 'failed', job.errorCode);
     } else if (!isIrSignal(signal)) {
