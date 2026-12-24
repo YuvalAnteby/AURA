@@ -9,6 +9,7 @@ import {
   startBroker,
   startConnectedApp,
   startEsp,
+  startRemote,
   testConfig,
   type SimulatedEsp,
 } from './helpers.js';
@@ -75,6 +76,10 @@ it('documents every route with its status codes', () => {
       patch: ['200', '400', '404', '409'],
       delete: ['204', '400', '404', '409'],
     },
+    '/buttons/{id}/learn': { post: ['202', '400', '404', '409', '429'] },
+    '/learning-sessions/{id}': { get: ['200', '404'], delete: ['204', '404', '409'] },
+    '/learning-sessions/{id}/test': { post: ['202', '404', '409', '429'] },
+    '/learning-sessions/{id}/confirm': { post: ['200', '404', '409'] },
   });
 });
 
@@ -224,6 +229,26 @@ describe('response schemas match what the API returns', () => {
     expect(keys(resolved?.properties ?? {})).toEqual(names);
     expect((resolved?.required ?? []).toSorted()).toEqual(names);
     for (const name of names) expect(resolved?.properties[name]).toMatchObject({ type: 'integer' });
+  });
+
+  it('LearningSession has exactly the keys of a real response, all required', async () => {
+    expect(schema('LearningSession')).toBeDefined();
+    const cleanups: (() => unknown)[] = [];
+    try {
+      const remote = await startRemote(cleanups);
+      const accepted = await apiRequest(remote.app, 'POST', '/buttons/1/learn');
+      expect(accepted.status).toBe(202);
+      const { sessionId } = Object(accepted.body);
+
+      const res = await apiRequest(remote.app, 'GET', `/learning-sessions/${sessionId}`);
+
+      expect(res.status).toBe(200);
+      const body = Object(res.body);
+      expect(keys(body)).toEqual(keys(schema('LearningSession')?.properties ?? {}));
+      expect(keys(body)).toEqual((schema('LearningSession')?.required ?? []).toSorted());
+    } finally {
+      for (const cleanup of cleanups.toReversed()) await cleanup();
+    }
   });
 
   it('NodeStatus', () => {

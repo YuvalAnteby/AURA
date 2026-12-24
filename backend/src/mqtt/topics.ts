@@ -75,6 +75,6 @@ export function parseReply(topic: string, payload: string): NodeReply | null {
  * @param value A parsed JSON value.
  * @returns True for an object that is neither null nor an array.
  */
-function isObject(value: unknown): value is Record<string, unknown> {
+export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

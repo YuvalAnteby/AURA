@@ -58,7 +58,17 @@ describe('loadConfig', () => {
     ).toMatchObject({ jobQueueCapacity: 1, jobMaxWaitMs: 1500, jobRetentionMs: 2_147_483_647 });
   });
 
-  describe.each(['JOB_QUEUE_CAPACITY', 'JOB_MAX_WAIT_MS', 'JOB_RETENTION_MS'])('%s', (name) => {
+  it('defaults learningExpiryMs to 5 min and reads LEARNING_EXPIRY_MS', () => {
+    expect(loadConfig({}).learningExpiryMs).toBe(300_000);
+    expect(loadConfig({ LEARNING_EXPIRY_MS: '1000' }).learningExpiryMs).toBe(1000);
+  });
+
+  describe.each([
+    'JOB_QUEUE_CAPACITY',
+    'JOB_MAX_WAIT_MS',
+    'JOB_RETENTION_MS',
+    'LEARNING_EXPIRY_MS',
+  ])('%s', (name) => {
     it.each(['0', '-1', '1.5', 'abc', '', '2147483648'])('rejects the value "%s"', (value) => {
       expect(() => loadConfig({ [name]: value })).toThrow(
         new RegExp(`${name} must be an integer 1-2147483647`),

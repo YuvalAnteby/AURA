@@ -6,6 +6,7 @@ import { DevicesModule } from './devices/devices.module.js';
 import { EventsModule } from './events/events.module.js';
 import { HealthController } from './health.controller.js';
 import { JobsModule } from './jobs/jobs.module.js';
+import { LearningModule } from './learning/learning.module.js';
 import { MqttModule } from './mqtt/mqtt.module.js';
 import { NodesModule } from './nodes/nodes.module.js';
 import { RoomsModule } from './rooms/rooms.module.js';
@@ -23,6 +24,7 @@ export class AppModule {
         RoomsModule,
         DevicesModule,
         JobsModule,
+        LearningModule,
         EventsModule,
       ],
       providers: [

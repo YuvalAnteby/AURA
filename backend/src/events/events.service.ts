@@ -1,6 +1,7 @@
 import { Inject, Injectable, type MessageEvent, type OnModuleDestroy } from '@nestjs/common';
 import { interval, map, merge, ReplaySubject, takeUntil, type Observable } from 'rxjs';
 import { JobsService } from '../jobs/jobs.service.js';
+import { LearningService } from '../learning/learning.service.js';
 import { NodesService } from '../nodes/nodes.service.js';
 
 /** How often an idle stream gets a comment, so that proxies and clients keep it open. */
@@ -17,21 +18,27 @@ export class EventsService implements OnModuleDestroy {
    *
    * @param jobs Announces job changes.
    * @param nodes Announces nodes going online and offline.
+   * @param learning Announces learning session changes.
    */
   constructor(
     @Inject(JobsService) private readonly jobs: Pick<JobsService, 'changes$'>,
     @Inject(NodesService) private readonly nodes: Pick<NodesService, 'status$'>,
+    @Inject(LearningService) private readonly learning: Pick<LearningService, 'changes$'>,
   ) {}
 
   /**
    * Streams what happens from now on; nothing earlier is replayed.
    *
-   * @returns `job` and `node` events and keep-alive comments, until the app shuts down.
+   * @returns `job`, `node` and `learning-session` events and keep-alive comments, until the app
+   *   shuts down.
    */
   stream(): Observable<MessageEvent> {
     return merge(
       this.jobs.changes$.pipe(map((data): MessageEvent => ({ type: 'job', data }))),
       this.nodes.status$.pipe(map((data): MessageEvent => ({ type: 'node', data }))),
+      this.learning.changes$.pipe(
+        map((data): MessageEvent => ({ type: 'learning-session', data })),
+      ),
       interval(KEEP_ALIVE_MS).pipe(map((): MessageEvent => ({ comment: 'keep-alive' }))),
     ).pipe(takeUntil(this.closed));
   }
