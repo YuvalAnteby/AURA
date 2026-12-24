@@ -2,6 +2,7 @@ import { Module, ValidationPipe, type DynamicModule } from '@nestjs/common';
 import { APP_PIPE } from '@nestjs/core';
 import { AppConfig } from './config.js';
 import { DatabaseModule } from './db/database.module.js';
+import { DevicesModule } from './devices/devices.module.js';
 import { EventsModule } from './events/events.module.js';
 import { HealthController } from './health.controller.js';
 import { JobsModule } from './jobs/jobs.module.js';
@@ -15,7 +16,15 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      imports: [DatabaseModule, MqttModule, NodesModule, RoomsModule, JobsModule, EventsModule],
+      imports: [
+        DatabaseModule,
+        MqttModule,
+        NodesModule,
+        RoomsModule,
+        DevicesModule,
+        JobsModule,
+        EventsModule,
+      ],
       providers: [
         { provide: AppConfig, useValue: config },
         // Every request body is validated against its DTO; unknown fields are a 400.

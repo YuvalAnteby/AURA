@@ -1,6 +1,7 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
+import { notFound } from '../http/error-response.js';
 import { Room } from './room.entity.js';
 import { CreateRoomDto, UpdateRoomDto } from './rooms.dto.js';
 
@@ -18,7 +19,7 @@ export class RoomsService {
 
   async update(id: number, dto: UpdateRoomDto): Promise<Room> {
     const room = await this.rooms.findOneBy({ id });
-    if (!room) throw new NotFoundException(`Room ${id} not found`);
+    if (!room) throw notFound('Room', id);
     return this.save(this.rooms.merge(room, dto));
   }
 
@@ -40,12 +41,21 @@ export class RoomsService {
     if (!affected && (await this.rooms.existsBy({ id }))) {
       throw new ConflictException('Cannot delete a room containing devices');
     }
-    if (!affected) throw new NotFoundException(`Room ${id} not found`);
+    if (!affected) throw notFound('Room', id);
   }
 
+  /**
+   * Inserts or updates a room.
+   *
+   * @param room The room to store.
+   * @returns The stored room.
+   * @throws {ConflictException} If the name is taken.
+   */
   private async save(room: Room): Promise<Room> {
     try {
-      return await this.rooms.save(room);
+      // Every query shares one connection: a transaction held across `save`'s awaits would roll
+      // back other requests' writes along with a failed one.
+      return await this.rooms.save(room, { transaction: false });
     } catch (e) {
       if (
         e instanceof QueryFailedError &&
