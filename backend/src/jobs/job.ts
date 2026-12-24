@@ -3,7 +3,7 @@ import { isObject } from '../mqtt/topics.js';
 /** Largest published command: the firmware's 8192-byte buffer also holds the header and topic. */
 export const MAX_COMMAND_BYTES = 8160;
 
-/** Most steps one send can have. */
+/** Most steps of one send command, and of one requested sequence. */
 export const MAX_STEPS = 32;
 /** Longest single delay step. */
 export const MAX_DELAY_MS = 10_000;

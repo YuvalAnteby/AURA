@@ -1,6 +1,7 @@
 import { Inject, Injectable, type MessageEvent, type OnModuleDestroy } from '@nestjs/common';
 import { interval, map, merge, ReplaySubject, takeUntil, type Observable } from 'rxjs';
 import { JobsService } from '../jobs/jobs.service.js';
+import { SequencesService } from '../jobs/sequences.service.js';
 import { LearningService } from '../learning/learning.service.js';
 import { NodesService } from '../nodes/nodes.service.js';
 
@@ -19,11 +20,13 @@ export class EventsService implements OnModuleDestroy {
    * @param jobs Announces job changes.
    * @param nodes Announces nodes going online and offline.
    * @param learning Announces learning session changes.
+   * @param sequences Announces sequence changes.
    */
   constructor(
     @Inject(JobsService) private readonly jobs: Pick<JobsService, 'changes$'>,
     @Inject(NodesService) private readonly nodes: Pick<NodesService, 'status$'>,
     @Inject(LearningService) private readonly learning: Pick<LearningService, 'changes$'>,
+    @Inject(SequencesService) private readonly sequences: Pick<SequencesService, 'changes$'>,
   ) {}
 
   /**
@@ -34,7 +37,9 @@ export class EventsService implements OnModuleDestroy {
    */
   stream(): Observable<MessageEvent> {
     return merge(
-      this.jobs.changes$.pipe(map((data): MessageEvent => ({ type: 'job', data }))),
+      merge(this.jobs.changes$, this.sequences.changes$).pipe(
+        map((data): MessageEvent => ({ type: 'job', data })),
+      ),
       this.nodes.status$.pipe(map((data): MessageEvent => ({ type: 'node', data }))),
       this.learning.changes$.pipe(
         map((data): MessageEvent => ({ type: 'learning-session', data })),

@@ -98,7 +98,7 @@ export class SequenceJob extends OmitType(Job, ['nodeId', 'type', 'parentId'] as
   groups!: SequenceGroup[];
 }
 
-/** The 202 of a request that starts one job. */
+/** The 202 of a request that starts a job or a sequence. */
 export class JobAccepted {
   @ApiProperty({ format: 'uuid' })
   jobId!: string;

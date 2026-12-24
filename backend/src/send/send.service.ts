@@ -4,10 +4,11 @@ import { sqliteConnection, type SqliteConnection } from '../db/sqlite.js';
 import { assignedRoute, buttonRoute } from '../devices/button-route.js';
 import { codedError } from '../http/error-response.js';
 import { buttonKey, deviceKey } from '../jobs/job-invalidation.service.js';
-import { isIrSignal } from '../jobs/job.js';
+import { checkCommand, isIrSignal } from '../jobs/job.js';
 import type { JobAccepted } from '../jobs/jobs.dto.js';
 import { JobsService, type SubmitRequest } from '../jobs/jobs.service.js';
-import type { ButtonTarget, PlannedGroup } from './plan.js';
+import { SequencesService, type SequenceGroupRequest } from '../jobs/sequences.service.js';
+import { parseSteps, planSequence, type ButtonTarget, type PlannedGroup } from './plan.js';
 
 /** Sends what buttons have learned: resolves them, builds the commands and rechecks them. */
 @Injectable()
@@ -16,11 +17,13 @@ export class SendService {
    * Takes the services.
    *
    * @param dataSource The app's data source.
-   * @param jobs Runs the sends.
+   * @param jobs Runs the single sends.
+   * @param sequences Runs the sequences.
    */
   constructor(
     private readonly dataSource: DataSource,
     private readonly jobs: JobsService,
+    private readonly sequences: SequencesService,
   ) {}
 
   /**
@@ -42,6 +45,47 @@ export class SendService {
       sendRequest(db, { nodeId, buttons: [target], steps: [{ ir: signal }] }),
     );
     return { jobId: job.id };
+  }
+
+  /**
+   * Runs buttons and delays in order, across nodes. Consecutive buttons of one node become one job.
+   * Every button, command size and node is checked before anything is queued; as with a single
+   * send, nothing is ever retried.
+   *
+   * @param values The requested steps, as parsed from JSON.
+   * @returns The ID of the sequence.
+   * @throws 400 `INVALID_SEQUENCE` or `INVALID_COMMAND`, 404 `BUTTON_NOT_FOUND`, or 409
+   *   `NODE_UNASSIGNED`, `BUTTON_NOT_LEARNED`, `MQTT_DISCONNECTED` or `NODE_OFFLINE`, with the
+   *   `stepIndex` to blame if there is one; or as {@link SequencesService.start}. Nothing is queued
+   *   then.
+   */
+  async runSequence(values: readonly unknown[]): Promise<JobAccepted> {
+    const steps = parseSteps(values);
+    const db = await sqliteConnection(this.dataSource);
+    // Synchronous from here, so nothing can change before the first job is queued.
+    const { groups, trailingDelayMs } = planSequence(
+      steps.map((step, stepIndex) =>
+        'delayMs' in step ? step : resolveButton(db, step.buttonId, { stepIndex }),
+      ),
+    );
+    const requests = groups.map((group): SequenceGroupRequest => {
+      const { waitMs, firstStep, lastStep } = group;
+      return { ...sendRequest(db, group), waitMs, firstStep, lastStep };
+    });
+    for (const { command, firstStep, lastStep } of requests) {
+      const problem = checkCommand(command);
+      if (!problem) continue;
+      const message = `steps ${firstStep}-${lastStep}: ${problem}`;
+      const details = { stepIndex: firstStep };
+      throw codedError(HttpStatus.BAD_REQUEST, 'INVALID_COMMAND', message, details);
+    }
+    for (const { nodeId, firstStep } of requests) {
+      const refusal = this.jobs.unavailable(nodeId);
+      if (!refusal) continue;
+      const details = { stepIndex: firstStep };
+      throw codedError(HttpStatus.CONFLICT, refusal.code, refusal.message, details);
+    }
+    return { jobId: this.sequences.start({ groups: requests, trailingDelayMs }).id };
   }
 }
 
