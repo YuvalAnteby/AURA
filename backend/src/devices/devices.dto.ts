@@ -13,7 +13,7 @@ import type { Button } from './button.entity.js';
 import { Device, DEVICE_TYPES, type DeviceType } from './device.entity.js';
 
 /** Body of `POST /devices`. */
-export class CreateDeviceDto extends NamedDto {
+export class CreateDeviceDto extends NamedDto('within its room') {
   @ApiProperty({ type: 'integer', minimum: 1, example: 1 })
   @IsInt()
   @IsPositive()

@@ -91,7 +91,7 @@ A device is an appliance in a room. Its `nodeId` is the node that sends its IR s
 
 | Request | Body | Success | Errors |
 |---|---|---|---|
-| `GET /devices?roomId=` | | `200` devices without `buttons`, sorted by name, then id; `roomId` is optional | `400` non-numeric `roomId`, `404` unknown room |
+| `GET /devices?roomId=` | | `200` devices without `buttons`, sorted by name, then id; `roomId` is optional: omit it for all rooms; an empty value is a `404` | `400` non-numeric `roomId`, `404` unknown room |
 | `POST /devices` | `{ "roomId", "name", "type", "nodeId"?, "description"?, "useTemplate"? }` | `201` the device with `buttons` | `400`, `404`, `409` name taken |
 | `GET /devices/:id` | | `200` the device with `buttons` in the order they were added | `404` |
 | `PATCH /devices/:id` | `{ "roomId"?, "name"?, "type"?, "nodeId"?, "description"? }` | `200` the device with `buttons` | `400`, `404`, `409` name taken |
@@ -150,7 +150,7 @@ A deletion that would lose more than the thing itself, or a learned signal, is f
 }
 ```
 
-Nothing has changed at this point. Show `message` as the warning and, if the user agrees, repeat the request with `?confirm=true` (no other value counts). `counts` include the thing being deleted; `nodesToUnassign` is `0` except for rooms.
+Nothing has changed at this point. Show `message` as the warning and, if the user agrees, repeat the request with `?confirm=true` (no other value counts). `counts` include the device or button being deleted; a room itself is not counted. `nodesToUnassign` is `0` except for rooms.
 
 Deletions can't be undone. Each one, confirmed or not needing it, ends the waiting jobs that use what was deleted as `INVALIDATED`; a job that is already running finishes.
 

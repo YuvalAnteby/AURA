@@ -90,6 +90,7 @@ export class ButtonsService {
    */
   async update(id: number, dto: UpdateButtonDto): Promise<ButtonResponse> {
     const db = await sqliteConnection(this.buttons.manager.dataSource);
+    // No await between the read and the write, so no other change is overwritten.
     const current = db
       .prepare<Pick<Button, 'name' | 'description'>>(
         'SELECT name, description FROM buttons WHERE id = ?',

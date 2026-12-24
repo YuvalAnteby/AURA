@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { ErrorResponse } from '../http/error-response.js';
 
-/** What a deletion removes or changes, the target itself included. */
+/** What a deletion removes or changes, a deleted device or button itself included. */
 export class DeletionCounts {
   @ApiProperty({ type: 'integer', example: 2 })
   devices!: number;

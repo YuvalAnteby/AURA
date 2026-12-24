@@ -137,6 +137,7 @@ export class DevicesService {
    */
   async update(id: number, dto: UpdateDeviceDto): Promise<DeviceDetails> {
     const db = await sqliteConnection(this.devices.manager.dataSource);
+    // No await until the jobs are cancelled, so no other change is overwritten or missed.
     const current = db
       .prepare<Pick<Device, 'roomId' | 'nodeId' | 'name' | 'description' | 'type'>>(
         'SELECT roomId, nodeId, name, description, type FROM devices WHERE id = ?',
