@@ -11,7 +11,7 @@
     "release/*"
   ],
   "prMode": "chained",
-  "pushBranches": false,
+  "pushBranches": true,
   "handoffDir": ".sprint-runner/handoff",
   "ticketSource": {
     "type": "github",
@@ -49,7 +49,33 @@
     "**/fixtures/**",
     "**/golden/**"
   ],
-  "checks": [],
+  "checks": [
+    {
+      "name": "backend tests",
+      "cwd": "backend",
+      "cmd": "npm test"
+    },
+    {
+      "name": "backend lint",
+      "cwd": "backend",
+      "cmd": "npm run lint"
+    },
+    {
+      "name": "backend typecheck",
+      "cwd": "backend",
+      "cmd": "npm run typecheck"
+    },
+    {
+      "name": "backend format",
+      "cwd": "backend",
+      "cmd": "npm run format:check"
+    },
+    {
+      "name": "backend migrations",
+      "cwd": "backend",
+      "cmd": "npm run migration:check"
+    }
+  ],
   "e2e": null,
   "commitFormat": {
     "red": "test({ticket}): failing tests for {title}",
