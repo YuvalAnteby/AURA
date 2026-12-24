@@ -7,7 +7,7 @@ import {
   getSchemaPath,
 } from '@nestjs/swagger';
 import type { Observable } from 'rxjs';
-import { Job } from '../jobs/jobs.dto.js';
+import { Job, SequenceJob } from '../jobs/jobs.dto.js';
 import { LearningSession } from '../learning/learning.dto.js';
 import { NodeStatus } from '../nodes/nodes.dto.js';
 import { EventsService } from './events.service.js';
@@ -15,7 +15,7 @@ import { EventsService } from './events.service.js';
 /** The server-sent event stream. */
 @ApiTags('events')
 @Controller('events')
-@ApiExtraModels(Job, NodeStatus, LearningSession)
+@ApiExtraModels(Job, SequenceJob, NodeStatus, LearningSession)
 export class EventsController {
   /**
    * Takes the event source.
@@ -33,11 +33,12 @@ export class EventsController {
   @ApiProduces('text/event-stream')
   @ApiOkResponse({
     description:
-      '`job` events carry a Job, `node` events a NodeStatus, `learning-session` events a ' +
-      'LearningSession. An idle stream gets a `: keep-alive` comment. Nothing is replayed.',
+      '`job` events carry a Job or a SequenceJob, `node` events a NodeStatus, `learning-session` ' +
+      'events a LearningSession. An idle stream gets a `: keep-alive` comment. Nothing is replayed.',
     schema: {
       oneOf: [
         { $ref: getSchemaPath(Job) },
+        { $ref: getSchemaPath(SequenceJob) },
         { $ref: getSchemaPath(NodeStatus) },
         { $ref: getSchemaPath(LearningSession) },
       ],

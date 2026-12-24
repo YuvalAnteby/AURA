@@ -6,7 +6,7 @@
 
 JSON in and out, camelCase fields, dates as ISO 8601 strings. No auth in the app: the Pi is only reachable through Tailscale (issue #3).
 
-Errors use Nest's shape: `{ "statusCode": 404, "message": "Room 7 not found", "error": "Not Found" }`. For a 400 from an invalid request body, `message` is a list of the failed validations; otherwise it is one string. Some errors also carry a machine-readable `code`, listed with the requests that return them: `{ "statusCode": 409, "message": "Node esp-a1b2c3 is offline", "error": "Conflict", "code": "NODE_OFFLINE" }`.
+Errors use Nest's shape: `{ "statusCode": 404, "message": "Room 7 not found", "error": "Not Found" }`. For a 400 without a `code` from an invalid request body, `message` is a list of the failed validations; in every other error it is one string. Some errors also carry a machine-readable `code`, listed with the requests that return them: `{ "statusCode": 409, "message": "Node esp-a1b2c3 is offline", "error": "Conflict", "code": "NODE_OFFLINE" }`.
 
 A `404` for an unknown room, node, device or button carries `ROOM_NOT_FOUND`, `NODE_NOT_FOUND`, `DEVICE_NOT_FOUND` or `BUTTON_NOT_FOUND`. A non-numeric room, device or button id is a `400`.
 
@@ -117,7 +117,7 @@ Each comes with a short `description`, such as "Turns the TV on or off".
 
 ## Buttons
 
-A button is one action of a device's remote, shaped as in the example above. It is created unlearned; [learning](#learning-a-button) stores its IR signal and sets `isLearned` and `learnedAt`. The signal itself is never returned.
+A button is one action of a device's remote, shaped as in the example above. It is created unlearned; [learning](#learning-a-button) stores its IR signal and sets `isLearned` and `learnedAt`. A learned button can be [sent](#sending). The signal itself is never returned.
 
 | Request | Body | Success | Errors |
 |---|---|---|---|
@@ -250,15 +250,133 @@ POST /learning-sessions/0b6c1f0e-…/confirm  200 the button, with "isLearned": 
 
 Instead of polling, follow the `learning-session` [events](#events-sse).
 
+## Sending
+
+Sends what buttons have [learned](#learning-a-button): one button, or a sequence of buttons and pauses across any nodes.
+
+| Request | Body | Success | Errors |
+|---|---|---|---|
+| `POST /buttons/:id/send` | none | `202` `{ "jobId" }`: a `send` [job](#jobs) | `400`, `404`, `409`, `429` |
+| `POST /sequences/run` | `{ "steps": [...] }` | `202` `{ "jobId" }`: a [sequence](#sequences) | `400`, `404`, `409`, `429` |
+
+```json
+{ "steps": [ { "buttonId": 12 }, { "delayMs": 3000 }, { "buttonId": 13 }, { "buttonId": 17 }, { "buttonId": 12 } ] }
+```
+
+A `202` means accepted, not sent: follow the `jobId` with `GET /jobs/:id` or the [events](#events-sse).
+
+- A `completed` send means that the node emitted the IR, not that the appliance reacted.
+- **Never repeat a send automatically.** A lost reply does not mean a lost command, and many IR codes toggle: a second "power" undoes the first. The backend never retries, and two identical requests send twice.
+- The stored signal is sent. An open learning session does not change it until it is confirmed.
+
+### Sequences
+
+A step is exactly `{ "buttonId": <positive integer> }` or `{ "delayMs": <integer 0-10000> }`, and at least one step is a button. A sequence may start or end with delays: "in 10 seconds, mute" is one delay and one button. To wait longer, use several delays.
+
+Consecutive buttons of one node, also of different devices, make one **group**, which is sent as one job. The groups run one after another, each once the one before it `completed`, and the first that does not ends the sequence. In the request above, with buttons 12 and 13 on node a and button 17 on node b, the groups are steps 0-2 (a), 3 (b) and 4 (a).
+
+| Delay | Who waits | Counted from |
+|---|---|---|
+| Between two buttons of one group | The node | The end of the previous IR |
+| Before the first button | The backend; the sequence is still `queued` | The request |
+| Between two groups | The backend | The previous group's success reaching the backend, so the gap is a little longer than asked |
+| After the last button | The backend; the node is already free | The last group's success. It only delays `completed` |
+
+A node is busy for as long as its group takes, delays included, so jobs waiting behind a long one can end as `EXPIRED`. While the backend waits, the node takes other jobs, and a job already waiting for it goes before the next group.
+
+| Limit | Value |
+|---|---|
+| Steps per request, delays included | 1-32 |
+| One `delayMs` | 0-10000 |
+| One group's command | 8160 bytes. A larger one refuses the whole request; it is never split |
+
+A sequence is read with `GET /jobs/:id`, like a job:
+
+```json
+{
+  "id": "7c1d2e3f-9b7d-4e55-8a11-0c6f2d9e4b10",
+  "nodeId": null,
+  "type": "sequence",
+  "parentId": null,
+  "status": "failed",
+  "errorCode": "NODE_OFFLINE",
+  "reason": null,
+  "outcomeUnknown": false,
+  "createdAt": "2026-12-24T10:00:00.000Z",
+  "startedAt": "2026-12-24T10:00:00.010Z",
+  "finishedAt": "2026-12-24T10:00:04.200Z",
+  "groups": [
+    { "index": 0, "nodeId": "esp-a1b2c3", "jobId": "3f0e1c2a-9b7d-4e55-8a11-0c6f2d9e4b10", "status": "completed", "errorCode": null, "firstStep": 0, "lastStep": 2 },
+    { "index": 1, "nodeId": "esp-000001", "jobId": null, "status": "failed", "errorCode": "NODE_OFFLINE", "firstStep": 3, "lastStep": 3 },
+    { "index": 2, "nodeId": "esp-a1b2c3", "jobId": null, "status": "skipped", "errorCode": null, "firstStep": 4, "lastStep": 4 }
+  ]
+}
+```
+
+This is the request above, when node b went offline after it was accepted: node a emitted steps 0-2, the group for node b failed when it was due, and the last group was never sent. Nothing resumes when node b returns.
+
+- `nodeId` and `parentId` are always `null`. The other fields mean what they do on a [job](#jobs).
+- `startedAt`: when the first group was sent.
+- `groups[].jobId`: the group's job, `null` until it is submitted. The job's `parentId` is the sequence.
+- `groups[].status`: `pending` (not submitted yet), then a job status, or `skipped` (nothing of it was sent).
+- `firstStep`, `lastStep`: positions in the request. The delays outside every range are the backend's.
+- A finished sequence stays readable for `JOB_RETENTION_MS`, as do its jobs, each from its own end. So a job can be a `404` while its sequence still lists its outcome.
+- Sequences are kept in memory only: a restart forgets them, and nothing more of them is sent.
+
+| Sequence | When | Groups |
+|---|---|---|
+| `queued` | Until the first group is sent | `pending`, or `queued` while the first waits for its node |
+| `running` | From then on, delays included | `completed` when done, the current one `queued` or `running`, later ones `pending` |
+| `completed` | The last group completed and any delay after it is over | all `completed` |
+| `failed`, `timed_out`, `cancelled` | A group's job ended that way; `errorCode`, `reason` and `outcomeUnknown` are that job's | that one the same, the later ones `skipped` |
+| `failed` | A group was refused when it was due (`NODE_OFFLINE`, `MQTT_DISCONNECTED`, `QUEUE_FULL`) | that one `failed` with no job, the later ones `skipped` |
+| `cancelled` (`CANCELLED`) | `DELETE /jobs/:id` while `queued` | all `skipped` |
+
+- **A failed sequence has partly run.** Its `completed` groups were emitted and are not undone, and a `COMMAND_FAILED` group may have emitted its first steps. `outcomeUnknown` speaks about the group that ended the sequence only.
+- **Changes while it runs:** signals are read when the request is accepted, so a button learned again is still sent with its earlier one. A button that is deleted, or whose device's node changes, stops the sequence before its group: a waiting job turns `INVALIDATED`, and a group not yet submitted fails as `BUTTON_NOT_FOUND` or `ROUTE_CHANGED`. Groups before it still run.
+
+### Cancelling
+
+`DELETE /jobs/:id` of a sequence works only while it is `queued`: during its leading delay, or while its first group waits for the node. After that the sequence can't be stopped. A job of a sequence can't be cancelled on its own.
+
+```
+POST   /sequences/run {"steps":[{"delayMs":10000},{"buttonId":12}]}   202 {"jobId":"7c1d2e3f-…"}
+DELETE /jobs/7c1d2e3f-…                                               204
+GET    /jobs/7c1d2e3f-…                                               "cancelled", its group "skipped"
+```
+
+### Errors
+
+Nothing is queued when a request is refused. The checks run in this order: the shape of all steps, then each button in turn (it exists, its device has a node, it is learned), then the size of every group, then whether every group's node is available, and last, without a leading delay, whether the first group's node has room in its queue. A sequence's errors name in `stepIndex` the first step that cannot be run, where one step is to blame; for size and node errors that is the group's first button.
+
+```json
+{ "statusCode": 409, "message": "Button 12 has no learned signal", "error": "Conflict", "code": "BUTTON_NOT_LEARNED", "stepIndex": 2 }
+```
+
+| Status | `code` | When | `stepIndex` |
+|---|---|---|---|
+| `400` | | Non-numeric button id, or an invalid body (`steps` missing or not a list, unknown fields) | no |
+| `400` | `INVALID_SEQUENCE` | Not 1-32 steps, or no button | no |
+| `400` | `INVALID_SEQUENCE` | A step of neither shape | yes |
+| `400` | `INVALID_COMMAND` | A group's command is over 8160 bytes | yes |
+| `404` | `BUTTON_NOT_FOUND` | Unknown button | yes |
+| `409` | `NODE_UNASSIGNED` | The button's device has no node | yes |
+| `409` | `BUTTON_NOT_LEARNED` | The button has no learned signal | yes |
+| `409` | `MQTT_DISCONNECTED`, `NODE_OFFLINE` | As for [jobs](#jobs) | yes |
+| `429` | `QUEUE_FULL` | As for jobs. For a sequence: only the first group's node, and only without a leading delay | no |
+
+A single send returns the same codes, without `stepIndex`. A queue that is full only when a later or delayed group is due fails the sequence instead.
+
 ## Jobs
 
-A job is one command for one node: `send` IR, or `learn` a signal. Each node runs one job at a time and the others wait in order; different nodes work in parallel. Jobs are kept in memory only. [Learning](#learning-a-button) creates them: `learn` for a capture, `send` for a test. There is no request to send a stored signal yet.
+A job is one command for one node: `send` IR, or `learn` a signal. Each node runs one job at a time and the others wait in order; different nodes work in parallel. Jobs are kept in memory only. [Learning](#learning-a-button) creates them (`learn` for a capture, `send` for a test), and so does [sending](#sending). A [sequence](#sequences) shares their IDs and requests, with `type: "sequence"`.
 
 ```json
 {
   "id": "3f0e1c2a-9b7d-4e55-8a11-0c6f2d9e4b10",
   "nodeId": "esp-a1b2c3",
   "type": "send",
+  "parentId": null,
   "status": "failed",
   "errorCode": "EXPIRED",
   "reason": null,
@@ -271,14 +389,15 @@ A job is one command for one node: `send` IR, or `learn` a signal. Each node run
 
 | Request | Success | Errors |
 |---|---|---|
-| `GET /jobs/:id` | `200` the job | `404` unknown job |
-| `DELETE /jobs/:id` | `204`; the job turns `cancelled` and is never sent | `404`, `409` `JOB_NOT_CANCELLABLE` (running or finished) |
+| `GET /jobs/:id` | `200` the job or sequence | `404` unknown job |
+| `DELETE /jobs/:id` | `204`; the job or sequence turns `cancelled` and is never sent | `404`, `409` `JOB_NOT_CANCELLABLE` (running, finished, or a job of a sequence) |
 
 - `id`: a UUID v4, never reused.
+- `parentId`: the [sequence](#sequences) the job belongs to, otherwise `null`.
 - `status`: `queued` → `running` → `completed`, `failed` or `timed_out`. A `queued` job can also become `cancelled` or `failed`.
 - `completed` means the node emitted the IR (or captured a signal), not that the appliance reacted.
 - `outcomeUnknown: true` means the node may have run the command all the same. Don't repeat such a command automatically: many IR codes toggle.
-- Don't repeat a `COMMAND_FAILED` command automatically either: earlier steps of a sequence may have been emitted.
+- Don't repeat a `COMMAND_FAILED` command automatically either: earlier steps of the command may have been emitted.
 - `reason`: the node's explanation for `COMMAND_FAILED` and `COMMAND_INVALID`, otherwise `null`.
 - `startedAt` is when the command was sent (`null` if it never was), `finishedAt` when the job ended.
 - A finished job stays readable for `JOB_RETENTION_MS` (10 minutes), then it is a `404`. So is every job from before a backend restart. The same retention applies to finished learning sessions.
@@ -299,8 +418,11 @@ A job is one command for one node: `send` IR, or `learn` a signal. Each node run
 | `DISPATCH_CHECK_FAILED` | `failed` | The final check before sending could not run | `false` |
 | `SHUTDOWN` | `failed` | The backend shut down | `true` if it was running |
 | `NO_REPLY` | `timed_out` | The node did not answer in time | `true` |
-| `CANCELLED` | `cancelled` | `DELETE /jobs/:id` | `false` |
+| `CANCELLED` | `cancelled` | `DELETE /jobs/:id`, of the job or of its sequence | `false` |
 | `INVALIDATED` | `cancelled` | Before it was sent, what it was built from was deleted or its device changed node, or its learning session was discarded or superseded | `false` |
+| `BUTTON_NOT_FOUND` | `failed` | Its button was gone when it was about to be sent | `false` |
+| `ROUTE_CHANGED` | `failed` | Its button's device no longer used that node when it was about to be sent | `false` |
+| `QUEUE_FULL` | `failed` | Sequences only: the node's queue was full when a group was due | `false` |
 
 Requests that create a job can be refused, and then no job exists:
 
@@ -320,18 +442,22 @@ event: job
 id: 1
 data: {"id":"3f0e1c2a-…","nodeId":"esp-a1b2c3","type":"send","status":"queued",…}
 
-event: node
+event: job
 id: 2
+data: {"id":"7c1d2e3f-…","nodeId":null,"type":"sequence","parentId":null,"status":"running",…,"groups":[{"index":0,"nodeId":"esp-a1b2c3","jobId":"3f0e1c2a-…","status":"running","errorCode":null,"firstStep":0,"lastStep":0}]}
+
+event: node
+id: 3
 data: {"id":"esp-a1b2c3","online":false,"lastSeenAt":"2026-12-24T09:58:00.000Z"}
 
 event: learning-session
-id: 3
+id: 4
 data: {"id":"0b6c1f0e-…","buttonId":12,"nodeId":"esp-a1b2c3","status":"ready","errorCode":null,"jobId":"3f0e1c2a-…","dispatchedAt":"2026-12-24T10:00:00.100Z","expiresAt":"2026-12-24T10:05:04.000Z","lastTest":null,"createdAt":"2026-12-24T10:00:00.000Z","finishedAt":null}
 
 : keep-alive
 ```
 
-- `job`: sent on every status change, with the same body as `GET /jobs/:id`.
+- `job`: sent on every status change of a job, with the same body as `GET /jobs/:id`. A [sequence](#sequences) is also sent on every change of its groups, as a whole; `type` tells the two apart. It is first announced in the state it has already reached, often `running`, and events of its first job can precede that.
 - `node`: sent when a node goes online or offline.
 - `learning-session`: sent once per transition of a [learning session](#states), with the same body as `GET /learning-sessions/:id`.
 - A `: keep-alive` comment arrives every 25 s. `EventSource` ignores it.

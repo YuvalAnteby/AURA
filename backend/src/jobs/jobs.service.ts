@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   HttpStatus,
+  type HttpException,
   Inject,
   Injectable,
   Logger,
@@ -55,6 +56,8 @@ export type NodePresence = Pick<NodesService, 'isOnline' | 'status$'>;
 export interface SubmitRequest {
   nodeId: string;
   command: Command;
+  /** The sequence the job is part of. */
+  parentId?: string;
   /** Opaque keys of what the command was built from: `button:12`, `device:3`, `session:<id>`. */
   resources?: readonly string[];
   /**
@@ -172,16 +175,9 @@ export class JobsService implements OnModuleDestroy {
     const { nodeId, command } = request;
     const problem = checkCommand(command);
     if (problem) throw codedError(HttpStatus.BAD_REQUEST, 'INVALID_COMMAND', problem);
-    // HTTP is still served while the app closes, but nothing queued then would ever be sent.
-    if (this.closing || !this.mqtt.connected) {
-      throw codedError(
-        HttpStatus.CONFLICT,
-        'MQTT_DISCONNECTED',
-        'Not connected to the MQTT broker',
-      );
-    }
-    if (!this.nodes.isOnline(nodeId)) {
-      throw codedError(HttpStatus.CONFLICT, 'NODE_OFFLINE', `Node ${nodeId} is offline`);
+    const unavailable = this.unavailable(nodeId);
+    if (unavailable) {
+      throw codedError(HttpStatus.CONFLICT, unavailable.code, unavailable.message);
     }
     const lane = this.lane(nodeId);
     if (lane.waiting.length >= this.config.jobQueueCapacity) {
@@ -199,6 +195,7 @@ export class JobsService implements OnModuleDestroy {
         id: randomUUID(),
         nodeId,
         type: command.type,
+        parentId: request.parentId ?? null,
         status: 'queued',
         errorCode: null,
         reason: null,
@@ -224,6 +221,23 @@ export class JobsService implements OnModuleDestroy {
   }
 
   /**
+   * Tells why a node cannot be given a job now. A full queue is not considered.
+   *
+   * @param nodeId Node ID.
+   * @returns The error to refuse with, or null. Shutting down counts as `MQTT_DISCONNECTED`.
+   */
+  unavailable(
+    nodeId: string,
+  ): { code: 'MQTT_DISCONNECTED' | 'NODE_OFFLINE'; message: string } | null {
+    // HTTP is still served while the app closes, but nothing queued then would ever be sent.
+    if (this.closing || !this.mqtt.connected) {
+      return { code: 'MQTT_DISCONNECTED', message: 'Not connected to the MQTT broker' };
+    }
+    if (this.nodes.isOnline(nodeId)) return null;
+    return { code: 'NODE_OFFLINE', message: `Node ${nodeId} is offline` };
+  }
+
+  /**
    * Looks a job up.
    *
    * @param id Job ID.
@@ -238,18 +252,19 @@ export class JobsService implements OnModuleDestroy {
    * Cancels a job that has not been sent yet.
    *
    * @param id Job ID.
+   * @param parentId The sequence that cancels its own job, otherwise null.
    * @throws {NotFoundException} As `get`.
-   * @throws 409 `JOB_NOT_CANCELLABLE` if it is running or finished.
+   * @throws 409 `JOB_NOT_CANCELLABLE` if it is running or finished, or part of another sequence
+   *   than the one named.
    */
-  cancel(id: string): void {
+  cancel(id: string, parentId: string | null = null): void {
     const record = this.find(id);
-    if (record.job.status !== 'queued') {
-      throw codedError(
-        HttpStatus.CONFLICT,
-        'JOB_NOT_CANCELLABLE',
-        `Job ${id} is ${record.job.status}; only queued jobs can be cancelled`,
-      );
+    const { job } = record;
+    if (job.parentId !== parentId) {
+      const message = `Job ${id} is part of sequence ${job.parentId} and cannot be cancelled on its own`;
+      throw codedError(HttpStatus.CONFLICT, 'JOB_NOT_CANCELLABLE', message);
     }
+    if (job.status !== 'queued') throw notCancellable(id, job.status);
     this.finish(record, 'cancelled', 'CANCELLED');
   }
 
@@ -503,6 +518,18 @@ export class JobsService implements OnModuleDestroy {
   private emit(record: JobRecord): void {
     this.changes.next(snapshot(record.job));
   }
+}
+
+/**
+ * Builds the refusal to cancel a job or sequence that is past waiting.
+ *
+ * @param id Its ID.
+ * @param status Its status.
+ * @returns The exception to throw: 409 `JOB_NOT_CANCELLABLE`.
+ */
+export function notCancellable(id: string, status: JobStatus): HttpException {
+  const message = `Job ${id} is ${status}; only queued jobs can be cancelled`;
+  return codedError(HttpStatus.CONFLICT, 'JOB_NOT_CANCELLABLE', message);
 }
 
 /**

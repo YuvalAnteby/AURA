@@ -12,7 +12,8 @@ import {
 } from '@nestjs/swagger';
 import { ButtonResponse } from '../devices/devices.dto.js';
 import { ErrorResponse } from '../http/error-response.js';
-import { LearnAccepted, LearningSession, TestAccepted } from './learning.dto.js';
+import { JobAccepted } from '../jobs/jobs.dto.js';
+import { LearnAccepted, LearningSession } from './learning.dto.js';
 import { LearningService } from './learning.service.js';
 
 const ID_PARAM = { name: 'id', example: '0b6c1f0e-9b7d-4e55-8a11-0c6f2d9e4b10' };
@@ -79,14 +80,14 @@ export class LearningController {
   @Post('learning-sessions/:id/test')
   @HttpCode(202)
   @ApiParam(ID_PARAM)
-  @ApiAcceptedResponse({ type: TestAccepted })
+  @ApiAcceptedResponse({ type: JobAccepted })
   @ApiNotFoundResponse(NOT_FOUND)
   @ApiConflictResponse({
     type: ErrorResponse,
     description: 'SESSION_NOT_READY, TEST_IN_PROGRESS, NODE_OFFLINE or MQTT_DISCONNECTED',
   })
   @ApiTooManyRequestsResponse(QUEUE_FULL)
-  test(@Param('id') id: string): TestAccepted {
+  test(@Param('id') id: string): JobAccepted {
     return this.learning.test(id);
   }
 

@@ -4,19 +4,15 @@ import { Subject } from 'rxjs';
 import { DataSource } from 'typeorm';
 import { AppConfig } from '../config.js';
 import { sqliteConnection } from '../db/sqlite.js';
-import { buttonRoute } from '../devices/button-route.js';
+import { assignedRoute, buttonRoute } from '../devices/button-route.js';
 import { ButtonsService } from '../devices/buttons.service.js';
 import type { ButtonResponse } from '../devices/devices.dto.js';
 import { codedError, notFound } from '../http/error-response.js';
 import { buttonKey, deviceKey, JobInvalidation } from '../jobs/job-invalidation.service.js';
 import { checkCommand, isIrSignal, type IrSignal, type SendCommand } from '../jobs/job.js';
+import type { JobAccepted } from '../jobs/jobs.dto.js';
 import { JobsService, type JobOutcome } from '../jobs/jobs.service.js';
-import {
-  LearningSession,
-  type LearnAccepted,
-  type LearningStatus,
-  type TestAccepted,
-} from './learning.dto.js';
+import { LearningSession, type LearnAccepted, type LearningStatus } from './learning.dto.js';
 
 /** How long a node waits for the button to be pressed. */
 const LEARN_TIMEOUT_MS = 15_000;
@@ -79,13 +75,7 @@ export class LearningService implements OnModuleDestroy {
   async learn(buttonId: number): Promise<LearnAccepted> {
     const db = await sqliteConnection(this.dataSource);
     // Synchronous from here, so the route cannot change before the job is queued.
-    const route = buttonRoute(db, buttonId);
-    if (!route) throw notFound('Button', buttonId);
-    const { deviceId, nodeId } = route;
-    if (nodeId === null) {
-      const message = `Button ${buttonId} has no node: assign one to its device first`;
-      throw codedError(HttpStatus.CONFLICT, 'NODE_UNASSIGNED', message);
-    }
+    const { deviceId, nodeId } = assignedRoute(db, buttonId);
     const session: LearningSession = {
       id: randomUUID(),
       buttonId,
@@ -141,7 +131,7 @@ export class LearningService implements OnModuleDestroy {
    * @throws 404 `LEARNING_SESSION_NOT_FOUND`, 409 `TEST_IN_PROGRESS` or `SESSION_NOT_READY`, or as
    *   {@link JobsService.submit}; the session does not change then.
    */
-  test(id: string): TestAccepted {
+  test(id: string): JobAccepted {
     const { record, signal } = this.candidate(id);
     const { session } = record;
     const { job, outcome } = this.jobs.submit({

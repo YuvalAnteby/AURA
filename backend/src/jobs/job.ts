@@ -3,8 +3,10 @@ import { isObject } from '../mqtt/topics.js';
 /** Largest published command: the firmware's 8192-byte buffer also holds the header and topic. */
 export const MAX_COMMAND_BYTES = 8160;
 
-const MAX_STEPS = 32;
-const MAX_DELAY_MS = 10_000;
+/** Most steps of one send command, and of one requested sequence. */
+export const MAX_STEPS = 32;
+/** Longest single delay step. */
+export const MAX_DELAY_MS = 10_000;
 const MAX_LEARN_MS = 30_000;
 /** The forms and limits of a signal's fields, as the firmware's `parseSignal` takes them. */
 const PROTOCOL = /^\w{1,32}$/;
@@ -41,6 +43,12 @@ export const JOB_STATUSES = [
 
 /** One of {@link JOB_STATUSES}. */
 export type JobStatus = (typeof JOB_STATUSES)[number];
+
+/** Where one group of a sequence is: not yet submitted, as its job is, or never to be sent. */
+export const GROUP_STATUSES = ['pending', ...JOB_STATUSES, 'skipped'] as const;
+
+/** One of {@link GROUP_STATUSES}. */
+export type GroupStatus = (typeof GROUP_STATUSES)[number];
 
 /** A signal of a decoded protocol. */
 export interface CodeSignal {
@@ -197,7 +205,7 @@ function checkInteger(field: string, value: number, min: number, max: number): s
  * @param max Largest allowed.
  * @returns True if it is.
  */
-function isIntegerIn(value: unknown, min: number, max: number): boolean {
+export function isIntegerIn(value: unknown, min: number, max: number): boolean {
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
 }
 

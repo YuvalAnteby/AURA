@@ -477,6 +477,7 @@ it('returns a job over REST while queued and once completed, with exactly the Jo
     id: job.id,
     nodeId: NODE,
     type: 'send',
+    parentId: null,
     status: 'queued',
     errorCode: null,
     reason: null,
