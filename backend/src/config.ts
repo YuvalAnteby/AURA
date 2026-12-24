@@ -16,6 +16,8 @@ export class AppConfig {
   readonly jobMaxWaitMs!: number;
   /** How long a finished job stays readable. */
   readonly jobRetentionMs!: number;
+  /** How long a learned signal waits for its confirmation. */
+  readonly learningExpiryMs!: number;
 
   constructor(values: AppConfig) {
     Object.assign(this, values);
@@ -46,6 +48,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   const jobQueueCapacity = positiveInt(env, 'JOB_QUEUE_CAPACITY', 20, errors);
   const jobMaxWaitMs = positiveInt(env, 'JOB_MAX_WAIT_MS', 30_000, errors);
   const jobRetentionMs = positiveInt(env, 'JOB_RETENTION_MS', 600_000, errors);
+  const learningExpiryMs = positiveInt(env, 'LEARNING_EXPIRY_MS', 300_000, errors);
 
   if (errors.length > 0) throw new Error(`Invalid configuration:\n- ${errors.join('\n- ')}`);
   const swagger = env.NODE_ENV !== 'production';
@@ -59,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     jobQueueCapacity,
     jobMaxWaitMs,
     jobRetentionMs,
+    learningExpiryMs,
   });
 }
 

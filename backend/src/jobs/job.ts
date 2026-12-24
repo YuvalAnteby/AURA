@@ -1,9 +1,20 @@
+import { isObject } from '../mqtt/topics.js';
+
 /** Largest published command: the firmware's 8192-byte buffer also holds the header and topic. */
 export const MAX_COMMAND_BYTES = 8160;
 
 const MAX_STEPS = 32;
 const MAX_DELAY_MS = 10_000;
 const MAX_LEARN_MS = 30_000;
+/** The forms and limits of a signal's fields, as the firmware's `parseSignal` takes them. */
+const PROTOCOL = /^\w{1,32}$/;
+const CODE_VALUE = /^0[xX][0-9a-fA-F]{1,16}$/;
+const STATE_BYTES = /^0[xX](?:[0-9a-fA-F]{2}){1,64}$/;
+const MAX_BITS = 64;
+const MIN_FREQ_KHZ = 30;
+const MAX_FREQ_KHZ = 60;
+const MAX_TIMINGS = 1024;
+const MAX_TIMING_US = 65_535;
 /** Generous upper bounds on the time one signal takes to send. */
 const CODE_AIRTIME_MS = 1000;
 const STATE_AIRTIME_MS = 2000;
@@ -76,6 +87,38 @@ export interface LearnCommand {
 export type Command = SendCommand | LearnCommand;
 
 /**
+ * Checks that a value has the form of a signal a node accepts. It says nothing about whether the
+ * node knows the protocol or an appliance reacts to it.
+ *
+ * @param value A parsed JSON value.
+ * @returns True if it can be sent as it is; extra fields are allowed.
+ */
+export function isIrSignal(value: unknown): value is IrSignal {
+  if (!isObject(value)) return false;
+  switch (value.kind) {
+    case 'code':
+      return (
+        matches(value.protocol, PROTOCOL) &&
+        matches(value.value, CODE_VALUE) &&
+        isIntegerIn(value.bits, 1, MAX_BITS)
+      );
+    case 'state':
+      return matches(value.protocol, PROTOCOL) && matches(value.state, STATE_BYTES);
+    case 'raw': {
+      const { freq_khz, timings } = value;
+      return (
+        isIntegerIn(freq_khz, MIN_FREQ_KHZ, MAX_FREQ_KHZ) &&
+        Array.isArray(timings) &&
+        isIntegerIn(timings.length, 1, MAX_TIMINGS) &&
+        timings.every((micros) => isIntegerIn(micros, 1, MAX_TIMING_US))
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+/**
  * Builds the payload published for a command.
  *
  * @param id Job ID the node answers with.
@@ -142,8 +185,31 @@ function checkSteps(steps: SendStep[]): string | null {
  * @returns The problem, or null.
  */
 function checkInteger(field: string, value: number, min: number, max: number): string | null {
-  if (Number.isInteger(value) && value >= min && value <= max) return null;
+  if (isIntegerIn(value, min, max)) return null;
   return `${field} must be an integer ${min}-${max}, got ${value}`;
+}
+
+/**
+ * Tells whether a value is an integer in a range.
+ *
+ * @param value The value.
+ * @param min Smallest allowed.
+ * @param max Largest allowed.
+ * @returns True if it is.
+ */
+function isIntegerIn(value: unknown, min: number, max: number): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+/**
+ * Tells whether a value is a string of a given form.
+ *
+ * @param value The value.
+ * @param form The pattern, anchored at both ends.
+ * @returns True if it is.
+ */
+function matches(value: unknown, form: RegExp): boolean {
+  return typeof value === 'string' && form.test(value);
 }
 
 /**

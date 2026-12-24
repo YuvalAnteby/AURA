@@ -19,5 +19,6 @@ import { DevicesService } from './devices.service.js';
   ],
   controllers: [DevicesController, ButtonsController],
   providers: [DevicesService, ButtonsService],
+  exports: [ButtonsService],
 })
 export class DevicesModule {}
