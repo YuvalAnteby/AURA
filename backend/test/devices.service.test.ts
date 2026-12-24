@@ -147,7 +147,7 @@ describe('cleanup hook', () => {
     await insertButton(app, tv, 'Mute');
     await insertButton(app, await insertDevice(app, 1, 'Radio', NODE), 'Power');
     await insertDevice(app, 1, 'Amp');
-    await insertButton(app, await insertDevice(app, 2, 'TV'), 'Power');
+    await insertButton(app, await insertDevice(app, 2, 'Beamer'), 'Power');
 
     deletion = await deletionService();
     const db = await sqliteConnection(app.get(DataSource));

@@ -11,7 +11,7 @@ let service: NodesService;
 
 beforeEach(async () => {
   db = await new DataSource(dataSourceOptions(':memory:')).initialize();
-  service = new NodesService(db.getRepository(Node), db.getRepository(Room), new JobInvalidation());
+  service = new NodesService(db.getRepository(Node), new JobInvalidation());
 });
 afterEach(() => db.destroy());
 
