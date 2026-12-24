@@ -1,17 +1,21 @@
+import { STATUS_CODES } from 'node:http';
 import { createServer, type Socket } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { Aedes } from 'aedes';
 import { connect } from 'mqtt';
 import { Subject } from 'rxjs';
-import { vi } from 'vitest';
+import { DataSource } from 'typeorm';
+import { expect, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { AppConfig, loadConfig } from '../src/config.js';
 // Type only: jobs.service does not have to exist for the other suites to load.
 import type { CommandTransport, NodePresence } from '../src/jobs/jobs.service.js';
 import { MqttService } from '../src/mqtt/mqtt.service.js';
 import { parseReply, type NodeReply } from '../src/mqtt/topics.js';
+import { Node } from '../src/nodes/node.entity.js';
 import type { NodeStatus } from '../src/nodes/nodes.dto.js';
+import type { NodesService } from '../src/nodes/nodes.service.js';
 import { setupSwagger } from '../src/swagger.js';
 
 /**
@@ -417,5 +421,240 @@ export class FakePresence implements NodePresence {
     if (online) this.online.add(id);
     else this.online.delete(id);
     this.changes.next({ id, online, lastSeenAt: new Date() });
+  }
+}
+
+/** A learned signal whose value is easy to spot if it leaks. */
+export const SIGNAL = '{"kind":"code","protocol":"NEC","value":"0xC0FFEE","bits":32}';
+
+/** Matches a timestamp as the API writes it. */
+export const ISO = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+
+/** `learnedAt` of a button after `learnButton`, as the API writes it. */
+export const LEARNED_AT = '2026-01-02T03:04:05.000Z';
+
+/** `createdAt` and `updatedAt` of a row after `age`, as the API writes them. */
+export const OLD = '2020-01-01T00:00:00.000Z';
+
+/** Every row of the tables the REST API manages, each sorted by id. */
+export type Dump = Record<'rooms' | 'nodes' | 'devices' | 'buttons', Record<string, unknown>[]>;
+
+/**
+ * Reads the four tables, to compare them before and after a request.
+ *
+ * @param app The app.
+ * @returns The rows as SQLite stores them.
+ */
+export async function dumpTables(app: INestApplication): Promise<Dump> {
+  const db = app.get(DataSource);
+  const rows = (table: keyof Dump): Promise<Record<string, unknown>[]> =>
+    db.query(`SELECT * FROM ${table} ORDER BY id`);
+  return {
+    rooms: await rows('rooms'),
+    nodes: await rows('nodes'),
+    devices: await rows('devices'),
+    buttons: await rows('buttons'),
+  };
+}
+
+/**
+ * Creates rooms through the API; in an empty database their ids are 1, 2 and so on.
+ *
+ * @param app The listening app.
+ * @param names One per room.
+ * @returns Resolves once all are created.
+ * @throws If one is not answered with 201.
+ */
+export async function createRooms(app: INestApplication, ...names: string[]): Promise<void> {
+  for (const name of names) {
+    expect((await apiRequest(app, 'POST', '/rooms', { name })).status).toBe(201);
+  }
+}
+
+/**
+ * Stores a node, offline, without MQTT.
+ *
+ * @param app The app.
+ * @param id Node ID.
+ * @param roomId Its room, or null.
+ * @returns Resolves once stored.
+ */
+export async function insertNode(
+  app: INestApplication,
+  id: string,
+  roomId: number | null = null,
+): Promise<void> {
+  await app.get(DataSource).getRepository(Node).insert({ id, roomId });
+}
+
+/**
+ * Stores a TV by SQL, without the API.
+ *
+ * @param app The app.
+ * @param roomId Its room.
+ * @param name Its name.
+ * @param nodeId Its node, which must be in that room, or null.
+ * @returns The device ID.
+ */
+export function insertDevice(
+  app: INestApplication,
+  roomId: number,
+  name: string,
+  nodeId: string | null = null,
+): Promise<number> {
+  return app
+    .get(DataSource)
+    .query("INSERT INTO devices(roomId,nodeId,name,type) VALUES(?,?,?,'TV')", [
+      roomId,
+      nodeId,
+      name,
+    ]);
+}
+
+/**
+ * Stores an unlearned button by SQL, without the API.
+ *
+ * @param app The app.
+ * @param deviceId Its device.
+ * @param name Its name.
+ * @returns The button ID.
+ */
+export function insertButton(
+  app: INestApplication,
+  deviceId: number,
+  name: string,
+): Promise<number> {
+  return app
+    .get(DataSource)
+    .query('INSERT INTO buttons(deviceId,name) VALUES(?,?)', [deviceId, name]);
+}
+
+/**
+ * Gives a button `SIGNAL` by SQL, learned at `LEARNED_AT`; no endpoint can do that yet.
+ *
+ * @param app The app.
+ * @param id Button ID.
+ * @returns Resolves once stored.
+ */
+export async function learnButton(app: INestApplication, id: number): Promise<void> {
+  await app
+    .get(DataSource)
+    .query("UPDATE buttons SET signal=?, learnedAt='2026-01-02 03:04:05' WHERE id=?", [SIGNAL, id]);
+}
+
+/**
+ * Moves the timestamps of a row back to `OLD`, so that a later write shows.
+ *
+ * @param app The app.
+ * @param table Its table.
+ * @param id Its ID.
+ * @returns Resolves once stored.
+ */
+export async function age(
+  app: INestApplication,
+  table: keyof Dump,
+  id: number | string,
+): Promise<void> {
+  await app
+    .get(DataSource)
+    .query(
+      `UPDATE ${table} SET createdAt='2020-01-01 00:00:00', updatedAt='2020-01-01 00:00:00' WHERE id=?`,
+      [id],
+    );
+}
+
+/**
+ * The body of a button as the API returns it; by default the unlearned "Power" of device 1.
+ *
+ * @param fields Fields to replace.
+ * @returns The expected body, for `toEqual`.
+ */
+export function buttonBody(fields: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: expect.any(Number),
+    deviceId: 1,
+    name: 'Power',
+    description: null,
+    isLearned: false,
+    learnedAt: null,
+    createdAt: ISO,
+    updatedAt: ISO,
+    ...fields,
+  };
+}
+
+/**
+ * Asserts that a response is exactly the given error.
+ *
+ * @param res The response.
+ * @param status HTTP status.
+ * @param message Its message.
+ * @param code Its `code`; leave it out if the body must not have one.
+ * @throws If the response differs; a wrong or missing `code` is reported first.
+ */
+export function expectError(
+  res: { status: number; body: unknown },
+  status: number,
+  message: string,
+  code?: string,
+): void {
+  expect(Object(res.body).code).toBe(code);
+  const error = STATUS_CODES[status];
+  expect(res).toEqual({
+    status,
+    body: { statusCode: status, message, error, ...(code && { code }) },
+  });
+}
+
+/**
+ * Starts two operations in the same tick, in either order.
+ *
+ * @param reversed Whether the second one starts first.
+ * @param first Starts the first.
+ * @param second Starts the second.
+ * @returns What each returned, always in the order of the parameters.
+ */
+export function together<A, B>(reversed: boolean, first: () => A, second: () => B): [A, B] {
+  if (!reversed) return [first(), second()];
+  const started = second();
+  return [first(), started];
+}
+
+/** How the operations of `reportWhileRetrying` went. */
+export interface ConcurrentRun {
+  /** Every run of the failing operation. */
+  attempts: PromiseSettledResult<unknown>[];
+  /** The 30 presence writes. */
+  writes: PromiseSettledResult<void>[];
+}
+
+/**
+ * Reports 30 different nodes online at once, as retained statuses arrive after a reconnect, and
+ * meanwhile runs an operation again and again until those writes have settled. One run alone can
+ * miss every write; repeated, its statements are sure to interleave with them. No timers involved.
+ *
+ * @param nodes The service that stores them.
+ * @param operationFirst Whether the operation starts before the writes.
+ * @param operation The operation; it is expected to reject.
+ * @returns How every call went.
+ */
+export async function reportWhileRetrying(
+  nodes: NodesService,
+  operationFirst: boolean,
+  operation: () => Promise<unknown>,
+): Promise<ConcurrentRun> {
+  let writing = true;
+  const report = () =>
+    Promise.allSettled(
+      Array.from({ length: 30 }, (_, i) =>
+        nodes.setStatus(`esp-${String(i).padStart(6, '0')}`, true),
+      ),
+    ).finally(() => (writing = false));
+  let [attempt, writes] = together(!operationFirst, operation, report);
+  const attempts: PromiseSettledResult<unknown>[] = [];
+  for (;;) {
+    attempts.push(...(await Promise.allSettled([attempt])));
+    if (!writing) return { attempts, writes: await writes };
+    attempt = operation();
   }
 }

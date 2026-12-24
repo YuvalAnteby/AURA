@@ -1,6 +1,7 @@
 import { DataSource } from 'typeorm';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { dataSourceOptions } from '../src/db/options.js';
+import { JobInvalidation } from '../src/jobs/job-invalidation.service.js';
 import { Node } from '../src/nodes/node.entity.js';
 import { NodesService } from '../src/nodes/nodes.service.js';
 import { Room } from '../src/rooms/room.entity.js';
@@ -10,7 +11,7 @@ let service: NodesService;
 
 beforeEach(async () => {
   db = await new DataSource(dataSourceOptions(':memory:')).initialize();
-  service = new NodesService(db.getRepository(Node), db.getRepository(Room));
+  service = new NodesService(db.getRepository(Node), db.getRepository(Room), new JobInvalidation());
 });
 afterEach(() => db.destroy());
 

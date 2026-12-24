@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Node } from '../src/nodes/node.entity.js';
 import {
+  apiRequest,
   listNodes,
   startApp,
   startBroker,
@@ -16,8 +17,13 @@ interface Schema {
   properties: Record<string, Record<string, unknown>>;
   required?: string[];
 }
+/** One documented method of a path. */
+interface Operation {
+  responses: Record<string, { content?: object }>;
+  parameters?: { name: string; in: string; required?: boolean }[];
+}
 interface OpenApi {
-  paths: Record<string, Record<string, { responses: Record<string, { content?: object }> }>>;
+  paths: Record<string, Record<string, Operation>>;
   components: { schemas: Record<string, Schema> };
 }
 
@@ -57,7 +63,38 @@ it('documents every route with its status codes', () => {
     '/nodes/{id}': { patch: ['200', '400', '404'] },
     '/events': { get: ['200'] },
     '/jobs/{id}': { get: ['200', '404'], delete: ['204', '404', '409'] },
+    '/devices': { get: ['200', '400', '404'], post: ['201', '400', '404', '409'] },
+    '/devices/{id}': {
+      get: ['200', '400', '404'],
+      patch: ['200', '400', '404', '409'],
+      delete: ['204', '400', '404', '409'],
+    },
+    '/devices/{id}/buttons': { get: ['200', '400', '404'], post: ['201', '400', '404', '409'] },
+    '/buttons/{id}': {
+      get: ['200', '400', '404'],
+      patch: ['200', '400', '404', '409'],
+      delete: ['204', '400', '404', '409'],
+    },
   });
+});
+
+it.each([
+  ['/devices', 'get', 'roomId'],
+  ['/rooms/{id}', 'delete', 'confirm'],
+  ['/devices/{id}', 'delete', 'confirm'],
+  ['/buttons/{id}', 'delete', 'confirm'],
+])('documents on %s %s the optional query parameter %s', (path, method, name) => {
+  expect(spec.paths[path]?.[method]?.parameters ?? []).toContainEqual(
+    expect.objectContaining({ name, in: 'query', required: false }),
+  );
+});
+
+it('has no schema with a signal property', () => {
+  expect(schema('ButtonResponse')).toBeDefined();
+  const leaking = Object.entries(spec.components.schemas)
+    .filter(([, { properties }]) => properties && 'signal' in properties)
+    .map(([name]) => name);
+  expect(leaking).toEqual([]);
 });
 
 it('documents /events as a server-sent event stream', () => {
@@ -87,6 +124,22 @@ describe('request schemas', () => {
     });
   });
 });
+
+/**
+ * Sends one request to the shared app and checks its status.
+ *
+ * @param method HTTP method.
+ * @param path Path, starting with a slash.
+ * @param status Expected status.
+ * @param body JSON body, if any.
+ * @returns The parsed response body.
+ * @throws If the status differs.
+ */
+async function call(method: string, path: string, status: number, body?: unknown) {
+  const res = await apiRequest(app, method, path, body);
+  expect(res.status, `${method} ${path}`).toBe(status);
+  return Object(res.body);
+}
 
 describe('response schemas match what the API returns', () => {
   it('Room', async () => {
@@ -138,6 +191,39 @@ describe('response schemas match what the API returns', () => {
       await live?.close();
       await broker.close();
     }
+  });
+
+  it('Device, DeviceDetails, ButtonResponse and ConfirmationRequiredResponse', async () => {
+    const documented = (name: string) => keys(schema(name)?.properties ?? {});
+
+    const room = await call('POST', '/rooms', 201, { name: 'Remotes' });
+    const details = await call('POST', '/devices', 201, {
+      roomId: room.id,
+      name: 'TV',
+      type: 'TV',
+      useTemplate: true,
+    });
+    const [listed] = await call('GET', `/devices?roomId=${room.id}`, 200);
+    const button = await call('GET', `/buttons/${details.buttons[0].id}`, 200);
+    const refusal = await call('DELETE', `/devices/${details.id}`, 409);
+
+    expect(keys(listed)).toEqual(documented('Device'));
+    expect(keys(details)).toEqual(documented('DeviceDetails'));
+    expect(keys(button)).toEqual(documented('ButtonResponse'));
+    expect(keys(details.buttons[0])).toEqual(documented('ButtonResponse'));
+    expect(keys(refusal)).toEqual(documented('ConfirmationRequiredResponse'));
+  });
+
+  it('ConfirmationRequiredResponse has four required integer counts', () => {
+    // Inline, or a reference to a named schema, possibly wrapped in allOf.
+    const counts = Object(schema('ConfirmationRequiredResponse')?.properties.counts);
+    const ref: string | undefined = counts.$ref ?? counts.allOf?.[0]?.$ref;
+    const resolved: Schema | undefined = ref ? schema(ref.split('/').at(-1) ?? '') : counts;
+    const names = ['buttons', 'devices', 'learnedSignals', 'nodesToUnassign'];
+
+    expect(keys(resolved?.properties ?? {})).toEqual(names);
+    expect((resolved?.required ?? []).toSorted()).toEqual(names);
+    for (const name of names) expect(resolved?.properties[name]).toMatchObject({ type: 'integer' });
   });
 
   it('NodeStatus', () => {
