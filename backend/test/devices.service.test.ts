@@ -1,6 +1,7 @@
 import { HttpException, type INestApplication } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ButtonsService } from '../src/devices/buttons.service.js';
 import { DevicesService } from '../src/devices/devices.service.js';
 import { sqliteConnection } from '../src/db/sqlite.js';
 import { JobInvalidation } from '../src/jobs/job-invalidation.service.js';
@@ -133,6 +134,53 @@ it.each([
   },
 );
 
+it.each([
+  ['the unassignment', false],
+  ['the rename', true],
+])(
+  'keeps both an unassignment and a rename of one device sent together, when %s starts first',
+  async (_first, renameFirst) => {
+    await insertNode(app, NODE, 1);
+    await insertDevice(app, 1, 'TV', NODE);
+    const devices = app.get(DevicesService);
+
+    await Promise.all(
+      together(
+        renameFirst,
+        () => devices.update(1, { nodeId: null }),
+        () => devices.update(1, { name: 'Telly' }),
+      ),
+    );
+
+    expect(await query('SELECT name, nodeId FROM devices WHERE id = 1')).toEqual([
+      { name: 'Telly', nodeId: null },
+    ]);
+  },
+);
+
+it.each([
+  ['the rename', false],
+  ['the description', true],
+])(
+  'keeps both a rename and a description of one button sent together, when %s starts first',
+  async (_first, descriptionFirst) => {
+    await insertButton(app, await insertDevice(app, 1, 'TV'), 'Power');
+    const buttons = app.get(ButtonsService);
+
+    await Promise.all(
+      together(
+        descriptionFirst,
+        () => buttons.update(1, { name: 'Standby' }),
+        () => buttons.update(1, { description: 'Off' }),
+      ),
+    );
+
+    expect(await query('SELECT name, description FROM buttons WHERE id = 1')).toEqual([
+      { name: 'Standby', description: 'Off' },
+    ]);
+  },
+);
+
 describe('cleanup hook', () => {
   /** What the registered handler saw, one entry per call. */
   let calls: { keys: string[]; rows: unknown[] }[];
@@ -235,5 +283,13 @@ describe('cleanup hook', () => {
 
     expect(result?.status).toBe(status);
     expect(calls).toEqual([]);
+  });
+
+  it('is called only once when the same node move is sent twice together', async () => {
+    const nodes = app.get(NodesService);
+
+    await Promise.all([nodes.assignRoom(NODE, 2), nodes.assignRoom(NODE, 2)]);
+
+    expect(calls).toHaveLength(1);
   });
 });
