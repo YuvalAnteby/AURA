@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import { connect, type MqttClient } from 'mqtt';
 import { Subject } from 'rxjs';
 import { AppConfig } from '../config.js';
+import { errorMessage } from '../error-message.js';
 import { NodesService } from '../nodes/nodes.service.js';
 import { commandTopic, parseReply, parseStatus, type NodeReply } from './topics.js';
 
@@ -111,7 +112,13 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
     else this.logger.warn(`Ignored message on ${topic}: ${payload.slice(0, 100)}`);
   }
 
+  /**
+   * Logs an error from an event handler, which has no caller to throw to.
+   *
+   * @param context What was being handled.
+   * @param e What was thrown.
+   */
   private fail(context: string, e: unknown) {
-    this.logger.error(`Failed handling ${context}: ${e instanceof Error ? e.message : String(e)}`);
+    this.logger.error(`Failed handling ${context}: ${errorMessage(e)}`);
   }
 }

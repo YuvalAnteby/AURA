@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { Subject, type Subscription } from 'rxjs';
 import { AppConfig } from '../config.js';
+import { errorMessage } from '../error-message.js';
 import { codedError } from '../http/error-response.js';
 import { MqttService } from '../mqtt/mqtt.service.js';
 import type { NodeReply, ReplyResult } from '../mqtt/topics.js';
@@ -508,14 +509,4 @@ export class JobsService implements OnModuleDestroy {
  */
 function snapshot(job: Job): Job {
   return Object.assign(new Job(), job);
-}
-
-/**
- * Describes a caught value for the log.
- *
- * @param error What was thrown.
- * @returns Its message.
- */
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
