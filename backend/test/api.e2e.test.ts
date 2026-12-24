@@ -2,19 +2,19 @@ import type { INestApplication } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Node } from '../src/nodes/node.entity.js';
-import { startApp } from './helpers.js';
+import { apiRequest, startApp } from './helpers.js';
 
 let app: INestApplication;
 
-async function api(method: string, path: string, body?: unknown) {
-  const res = await fetch(`${await app.getUrl()}${path}`, {
-    method,
-    headers: { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await res.text();
-  return { status: res.status, body: text ? (JSON.parse(text) as unknown) : undefined };
-}
+/**
+ * Sends one request to the app under test.
+ *
+ * @param method HTTP method.
+ * @param path Path, starting with a slash.
+ * @param body JSON body, if any.
+ * @returns The status and the parsed body.
+ */
+const api = (method: string, path: string, body?: unknown) => apiRequest(app, method, path, body);
 
 beforeEach(async () => {
   app = await startApp();

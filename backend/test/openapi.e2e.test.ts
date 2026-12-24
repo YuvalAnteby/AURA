@@ -1,15 +1,23 @@
 import type { INestApplication } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Node } from '../src/nodes/node.entity.js';
-import { startApp, testConfig } from './helpers.js';
+import {
+  listNodes,
+  startApp,
+  startBroker,
+  startConnectedApp,
+  startEsp,
+  testConfig,
+  type SimulatedEsp,
+} from './helpers.js';
 
 interface Schema {
   properties: Record<string, Record<string, unknown>>;
   required?: string[];
 }
 interface OpenApi {
-  paths: Record<string, Record<string, { responses: Record<string, unknown> }>>;
+  paths: Record<string, Record<string, { responses: Record<string, { content?: object }> }>>;
   components: { schemas: Record<string, Schema> };
 }
 
@@ -47,7 +55,14 @@ it('documents every route with its status codes', () => {
     '/rooms/{id}': { patch: ['200', '400', '404', '409'], delete: ['204', '400', '404', '409'] },
     '/nodes': { get: ['200'] },
     '/nodes/{id}': { patch: ['200', '400', '404'] },
+    '/events': { get: ['200'] },
+    '/jobs/{id}': { get: ['200', '404'], delete: ['204', '404', '409'] },
   });
+});
+
+it('documents /events as a server-sent event stream', () => {
+  const content = spec.paths['/events']?.get?.responses['200']?.content;
+  expect(keys(content ?? {})).toContain('text/event-stream');
 });
 
 describe('request schemas', () => {
@@ -90,6 +105,43 @@ describe('response schemas match what the API returns', () => {
     const nodes: object[] = JSON.parse(await (await fetch(`${url}/nodes`)).text());
     expect(keys(nodes[0] ?? {})).toEqual(keys(schema('Node')?.properties ?? {}));
     expect(schema('Node')?.properties.room).toMatchObject({ nullable: true });
+  });
+
+  it('Job', async () => {
+    expect(schema('Job')).toBeDefined();
+    // Imported here so that the rest of this file does not depend on the jobs module.
+    const { JobsService } = await import('../src/jobs/jobs.service.js');
+    const broker = await startBroker();
+    let live: INestApplication | undefined;
+    let esp: SimulatedEsp | undefined;
+    try {
+      const connected = await startConnectedApp(broker.url);
+      live = connected;
+      esp = await startEsp(broker.url);
+      await vi.waitFor(
+        async () => expect(await listNodes(connected)).toMatchObject([{ online: true }]),
+        { timeout: 5000 },
+      );
+      const { job } = connected.get(JobsService).submit({
+        nodeId: 'esp-a1b2c3',
+        command: { type: 'learn', timeout_ms: 1000 },
+      });
+
+      const res = await fetch(`${await connected.getUrl()}/jobs/${job.id}`);
+
+      expect(res.status).toBe(200);
+      const body = await json(res);
+      expect(keys(body)).toEqual(keys(schema('Job')?.properties ?? {}));
+      expect(keys(body)).toEqual((schema('Job')?.required ?? []).toSorted());
+    } finally {
+      await esp?.end();
+      await live?.close();
+      await broker.close();
+    }
+  });
+
+  it('NodeStatus', () => {
+    expect(keys(schema('NodeStatus')?.properties ?? {})).toEqual(['id', 'lastSeenAt', 'online']);
   });
 });
 
